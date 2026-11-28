@@ -1,0 +1,284 @@
+import { CONFIG, PAGES_ORIGIN, TEST_VEHICLE } from './config.js';
+import { Camera } from './camera.js';
+import { HandTracker } from './hand-tracker.js';
+import { analyzeHands } from './gesture-engine.js';
+import { Calibration, STEPS } from './calibration.js';
+import { CommandController } from './command-controller.js';
+import { Correlation } from './correlation.js';
+import { LabSession } from './lab-session.js';
+import { Ui, label } from './ui.js';
+
+const ui = new Ui();
+const video = ui.get('video');
+const camera = new Camera(video);
+const calibrator = new Calibration();
+const pageAllowed = location.origin === PAGES_ORIGIN;
+let calibration = null;
+let calibrating = false;
+let cameraState = 'Desconectado';
+let hardwareOff = false;
+let cameraGeneration = 0;
+let lastFrame = [];
+let lastAnalysis;
+let lastControl;
+let reading = null;
+
+const lab = new LabSession({
+  enabled: pageAllowed,
+  onChange: refreshUi,
+  onFault: reason => {
+    if (!lab.session) {
+      hardwareOff = false;
+      ui.get('hardware').checked = false;
+    }
+    if (!controller.fail(reason)) ui.log(reason);
+  },
+  onEvent: receive,
+  onLog: message => ui.log(message),
+});
+
+const access = () => lab.gates({ hardwareOff, camera: cameraState === 'Disponible' && !document.hidden,
+  calibration: Boolean(calibration) && !calibrating });
+const adapter = {
+  eligible: () => access().operate,
+  canStop: () => access().stop,
+  resolve: code => lab.catalog?.get(code),
+  async send(code, isCurrent) {
+    const command = this.resolve(code);
+    if (!command || code === 64 || !(code === 0 ? this.canStop() : this.eligible())) {
+      throw new Error('Se perdió la autorización de envío.');
+    }
+    const observation = { correlation: new Correlation(command, TEST_VEHICLE), isCurrent, code, outcome: 'pending' };
+    reading = observation;
+    ui.text('correlation', 'En espera de REST y WSS.');
+    try {
+      const result = await lab.apiClient.sendCommand(lab.session.token, TEST_VEHICLE, command);
+      if (isCurrent()) {
+        observation.outcome = 'accepted';
+        observation.correlation.accept(result, performance.now());
+        showCorrelation(observation);
+        setTimeout(() => showCorrelation(observation, true), 5000);
+      }
+      return result;
+    } catch (error) {
+      if (isCurrent()) {
+        observation.outcome = 'uncertain';
+        ui.text('correlation', 'Recepción correlacionada sin confirmar.');
+      }
+      if (error.status === 404 && code === 0) lab.catalogReady = false;
+      throw error;
+    }
+  },
+};
+
+const controller = new CommandController({
+  adapter,
+  onChange: state => { lastControl = state; refreshUi(); },
+  onNotice: ({ code, phase, message }) => {
+    if (['sending','stopRequested'].includes(phase)) ui.text('requested', label(code));
+    if (phase === 'local' || phase === 'unavailable' || phase === 'ignored') {
+      ui.text('requested', label(code) + ' · ' + (phase === 'local' ? 'Local' : 'Sin envío'));
+    }
+    if (['sending','accepted','error','stopRequested','stopUnconfirmed','stopUnavailable'].includes(phase)) {
+      ui.text('http-result', message);
+      if (phase === 'accepted' && reading) showCorrelation(reading);
+    } else if (phase === 'local' || phase === 'unavailable') {
+      ui.text('http-result', 'Sin solicitud HTTP.');
+      ui.text('correlation', '—');
+      reading = null;
+    }
+    ui.log(label(code) + ' · ' + message, phase !== 'local' || code === 0);
+  },
+});
+
+const tracker = new HandTracker({
+  video,
+  onFrame(hands, aspect, now, stalledSince) {
+    let result = analyzeHands(hands, { aspect, calibration, previous: lastControl?.stable });
+    if (stalledSince !== undefined) result.since = stalledSince;
+    if (calibrating) {
+      const step = calibrator.step;
+      calibration = calibrator.update(hands, aspect, now);
+      if (calibration) {
+        calibrating = false;
+        ui.text('calibration-hint', 'Calibración válida. Mantén ambas manos dentro del cuadro.');
+        ui.log('Calibración anatómica y direccional completada.');
+        result = analyzeHands(hands, { aspect, calibration });
+        refreshUi();
+      } else if (calibrator.step !== step) renderCalibration();
+    } else {
+      controller.update(result, now);
+      if (result.code === null) ui.text('candidate', ({ lost: 'Seguimiento incompleto', ambiguous: 'Indefinido',
+        conflict: 'Conflicto entre manos' })[result.kind] ?? '—');
+    }
+    lastFrame = hands;
+    lastAnalysis = result;
+    ui.frame(result, hands, video, ui.get('mirror').checked);
+  },
+  onError() { closeCamera('Error durante la inferencia.', true); },
+});
+
+function renderCalibration() {
+  ui.text('calibration-hint', (calibrator.step + 1) + ' de ' + STEPS.length + ' · ' + STEPS[calibrator.step]);
+}
+
+function refreshUi() {
+  const { state = 'DESARMADO', remote, candidate, stable, busy } = lastControl ?? {};
+  ui.text('security-state', state);
+  ui.text('mode', remote ? 'Envío remoto habilitado' : 'Modo local');
+  ui.text('candidate', label(candidate));
+  ui.text('stable', label(stable));
+  ui.service('camera-state', cameraState);
+  ui.service('api-state', lab.api);
+  ui.service('rds-state', lab.database);
+  ui.service('wss-state', lab.ws);
+  const dispatch = lab.dispatch;
+  const since = lab.checkedAt == null ? Infinity : Date.now() - lab.checkedAt;
+  ui.text('dispatch', since > CONFIG.dispatchFreshMs || !dispatch
+    ? 'Despacho sin verificar o desactualizado.' : 'Despacho · ' + dispatch.estado.replaceAll('_', ' ') + '.');
+  ui.text('session', lab.session ? 'Comprador · ' + lab.session.nombre : 'Sesión sin iniciar.');
+  ui.text('unit', lab.unit ? 'Unidad ' + lab.unit.id_vehiculo + ' · RC-IOT-001 · ' + lab.unit.nombre +
+    (lab.unit.modelo ? ' · ' + lab.unit.modelo : '') : 'Unidad autorizada pendiente.');
+  ui.get('hardware').disabled = !pageAllowed || !lab.session;
+  ui.get('sign-in').disabled = !pageAllowed || !!lab.session || !!lab.busy;
+  ui.get('sign-out').disabled = !lab.session || !!lab.closing;
+  ui.get('enable').disabled = !access().operate || !!remote || !!busy;
+  ui.get('disable').disabled = !remote;
+  ui.get('close-camera').disabled = !['Disponible','Iniciando'].includes(cameraState);
+  ui.get('start-camera').disabled = ['Disponible','Iniciando'].includes(cameraState);
+  ui.get('calibrate').disabled = cameraState !== 'Disponible';
+  ui.text('remote-hint', !pageAllowed ? 'El envío remoto requiere el origen autorizado de GitHub Pages.' :
+    'Requiere sesión, cámara calibrada, catálogo con DETENER, WSS y despacho seguro reciente.');
+}
+
+function showCorrelation(observation, end = false) {
+  if (reading !== observation || !observation.isCurrent()) return;
+  const { status, event } = observation.correlation.result();
+  const descriptions = {
+    compatible: 'Evento compatible · ' + (event?.id_evento.slice(0, 8) ?? ''),
+    ambiguous: 'Coincidencia ambigua. Origen de la orden sin confirmar.',
+    pending: end ? 'Sin evento compatible en 5 s.' : 'En espera de evento compatible.',
+  };
+  if (observation.outcome === 'accepted') {
+    ui.text('correlation', descriptions[status]);
+    if (observation.code === 0 && status === 'compatible') {
+      ui.text('http-result', 'DETENER aceptado por HTTP. Evento WSS compatible.');
+    } else if (observation.code === 0 && (status === 'ambiguous' || end)) {
+      ui.text('http-result', 'DETENER aceptado por HTTP. Evento WSS sin confirmar.');
+    }
+  }
+}
+
+function receive(event) {
+  const name = event.tipo_evento === 'estado_actual' ? 'Estado inicial' : event.comando;
+  const details = event.tipo_evento === 'movimiento'
+    ? name + ' · código ' + event.codigo + ' · ID ' + event.id_comando : name;
+  ui.text('ws-event', details);
+  ui.log('WSS · ' + details + '.');
+  if (reading?.isCurrent()) {
+    reading.correlation.observe(event, performance.now());
+    showCorrelation(reading);
+  }
+}
+
+async function startCamera() {
+  const generation = ++cameraGeneration;
+  cameraState = 'Iniciando';
+  refreshUi();
+  try {
+    if (!await camera.start(() => closeCamera('La cámara perdió la señal.', true)) || generation !== cameraGeneration) return;
+    if (!await tracker.start() || generation !== cameraGeneration) return;
+    cameraState = 'Disponible';
+    video.dataset.live = '';
+    ui.get('standby').hidden = true;
+    controller.start();
+    ui.log('Cámara y detector disponibles. Modo local.');
+  } catch (error) {
+    if (generation !== cameraGeneration) return;
+    const message = error.name === 'NotAllowedError' ? 'Permiso de cámara denegado.' :
+      error.name === 'NotFoundError' ? 'No se encontró una cámara.' : 'No se pudo iniciar la cámara o MediaPipe.';
+    closeCamera(message, true);
+  }
+}
+
+function closeCamera(reason = 'Cámara cerrada.', error = false) {
+  cameraGeneration++;
+  tracker.stop();
+  camera.stop();
+  delete video.dataset.live;
+  ui.get('standby').hidden = false;
+  cameraState = error ? 'Error' : 'Desconectado';
+  calibration = null;
+  calibrating = false;
+  controller.close(reason, error);
+  lastFrame = [];
+  lastAnalysis = analyzeHands([]);
+  ui.frame(lastAnalysis, lastFrame, video, false);
+  ui.text('calibration-hint', reason + ' Calibra después de iniciar la cámara.');
+  ui.log(reason, true);
+  refreshUi();
+}
+
+ui.get('start-camera').addEventListener('click', startCamera);
+ui.get('close-camera').addEventListener('click', () => closeCamera());
+ui.get('calibrate').addEventListener('click', () => {
+  controller.disable();
+  controller.start();
+  calibration = null;
+  calibrating = true;
+  calibrator.reset();
+  renderCalibration();
+  refreshUi();
+});
+ui.get('mirror').addEventListener('change', event => {
+  ui.get('viewport').classList.toggle('mirrored', event.target.checked);
+  if (lastAnalysis) ui.frame(lastAnalysis, lastFrame, video, event.target.checked);
+});
+ui.get('stop').addEventListener('click', () => controller.stop());
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.repeat) { event.preventDefault(); controller.stop('DETENER por teclado.'); }
+});
+ui.get('enable').addEventListener('click', () => {
+  if (controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
+});
+ui.get('disable').addEventListener('click', () => controller.disable());
+ui.get('hardware').addEventListener('change', event => {
+  hardwareOff = event.target.checked;
+  if (!hardwareOff) controller.fail('Confirmación de hardware retirada.');
+  refreshUi();
+});
+ui.get('login').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!pageAllowed) return;
+  const password = ui.get('password');
+  const operation = lab.login(ui.get('email').value, password.value);
+  password.value = '';
+  try { await operation; }
+  catch (error) { ui.log(error.message, true); }
+});
+ui.get('sign-out').addEventListener('click', async () => {
+  try {
+    await lab.logout(async () => { controller.disable(); await controller.settled(); });
+  } catch { ui.log('Revocación HTTP sin confirmar. La sesión local se retiró.', true); }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) controller.fail('Página oculta.');
+  else { lab.expiry(); void lab.refreshDispatch(); }
+});
+window.addEventListener('pagehide', () => {
+  if (cameraState === 'Disponible' || cameraState === 'Iniciando') closeCamera('Página cerrada.');
+});
+window.addEventListener('offline', () => lab.offline());
+window.addEventListener('online', () => { void lab.checkHealth(); void lab.refreshDispatch(); });
+if (pageAllowed) {
+  void lab.checkHealth();
+  setInterval(() => void lab.checkHealth(), CONFIG.healthPollMs);
+  setInterval(() => { if (!document.hidden) void lab.refreshDispatch(); }, CONFIG.dispatchPollMs);
+  setInterval(() => {
+    lab.expiry();
+    if (lastControl?.remote && !access().operate) controller.fail('Se perdió una condición de habilitación.');
+    refreshUi();
+  }, 250);
+}
+refreshUi();

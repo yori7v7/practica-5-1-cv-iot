@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CommandController } from '../js/command-controller.js';
+import { gesture } from './hands.js';
+
+function setup({ local = false, asyncSend } = {}) {
+  const notices = [], sends = [];
+  const access = { operate:true, stop:true, codes:new Set([0,1,2,4,8,16,32,128]) };
+  const controller = new CommandController({ onNotice: note => notices.push(note),
+    adapter: { eligible: () => access.operate, canStop: () => access.stop,
+      resolve: code => access.codes.has(code) && { code },
+      send: (code, current) => { sends.push(code); return asyncSend ? asyncSend(code,current) : Promise.resolve({ codigo:code }); } } });
+  controller.start();
+  if (!local) assert.ok(controller.arm());
+  return { controller, access, notices, sends };
+}
+
+const drive = (c, code, t) => c.update(gesture('direction',code),t);
+const aux = (c, code, t) => c.update(gesture('auxiliary',code),t);
+const fists = (c,t) => c.update(gesture('stop',0),t);
+
+test('espera 250 ms, envía una vez por transición y descarta cuadros repetidos', async () => {
+  const {controller:c,sends} = setup();
+  drive(c,1,0); drive(c,1,249);
+  assert.deepEqual(sends,[]);
+  drive(c,1,250); await c.settled();
+  for (let t=251;t<800;t++) drive(c,1,t);
+  assert.deepEqual(sends,[1]);
+  drive(c,8,800); drive(c,8,1050); await c.settled();
+  assert.deepEqual(sends,[1,8]);
+});
+
+for (const kind of ['lost','ambiguous','conflict']) {
+  test(kind + ' solicita DETENER a 200 ms y exige rearme', async () => {
+    const {controller:c,sends} = setup();
+    drive(c,1,0); drive(c,1,250); await c.settled();
+    c.update(gesture(kind),400); c.update(gesture(kind),599);
+    assert.deepEqual(sends,[1]);
+    c.update(gesture(kind),600); await c.settled();
+    assert.deepEqual(sends,[1,0]);
+    assert.equal(c.state,'ERROR');
+    drive(c,8,800); drive(c,8,1100);
+    assert.deepEqual(sends,[1,0]);
+    assert.equal(c.arm(),true);
+    assert.deepEqual(sends,[1,0]);
+  });
+}
+
+test('ambos puños solicitan STOP inmediato una vez; el botón bloquea repetición de gesto sostenido', async () => {
+  const {controller:c,sends} = setup();
+  fists(c,0); await c.settled(); fists(c,1);
+  assert.deepEqual(sends,[0]);
+  drive(c,1,100); drive(c,1,350); await c.settled();
+  c.stop(); await c.settled();
+  drive(c,1,500); drive(c,1,750);
+  assert.deepEqual(sends,[0,1,0]);
+  drive(c,2,800); drive(c,2,1050); await c.settled();
+  assert.deepEqual(sends,[0,1,0,2]);
+});
+
+test('la función auxiliar tiene disparo único y exige neutral antes de repetirse', async () => {
+  const {controller:c,sends} = setup();
+  aux(c,16,0); aux(c,16,250); await c.settled();
+  aux(c,32,300); aux(c,32,550);
+  assert.deepEqual(sends,[16]);
+  fists(c,600); await c.settled(); fists(c,900);
+  aux(c,32,1000); aux(c,32,1250); await c.settled();
+  assert.deepEqual(sends,[16,0,32]);
+});
+
+test('pulsaciones repetidas de STOP después de un HTTP rápido no generan ráfaga', async () => {
+  const {controller:c,sends} = setup();
+  c.stop(); await c.settled(); c.stop(); c.stop();
+  assert.deepEqual(sends,[0]);
+});
+
+test('modo local reconoce las auxiliares y el STOP sin emitir POST', () => {
+  const {controller:c,sends,notices} = setup({local:true});
+  aux(c,64,0); aux(c,64,250); fists(c,300);
+  assert.deepEqual(sends,[]);
+  assert.ok(notices.some(note => note.phase === 'local' && note.code === 64));
+  assert.equal(c.state,'LOCAL');
+});
+
+test('DEMO_ORIGINAL y códigos fuera del catálogo no se envían; se resuelve el movimiento previo', async () => {
+  const {controller:c,sends,notices,access} = setup();
+  access.codes.add(64);
+  drive(c,1,0); drive(c,1,250); await c.settled();
+  aux(c,64,300); aux(c,64,550); await c.settled();
+  drive(c,9,600); drive(c,9,850);
+  assert.deepEqual(sends,[1,0]);
+  assert.ok(notices.some(n => n.phase === 'unavailable' && n.code === 64));
+  assert.ok(notices.some(n => n.phase === 'unavailable' && n.code === 9));
+});
+
+test('STOP espera la petición en curso, invalida la respuesta tardía y descarta otro movimiento', async () => {
+  let deliver, active;
+  const {controller:c,sends,notices} = setup({asyncSend:(code,current) => code === 0
+    ? Promise.resolve({ codigo:0 }) : new Promise(resolve => { deliver=resolve; active=current; })});
+  drive(c,1,0); drive(c,1,250);
+  c.stop();
+  drive(c,2,400); drive(c,2,650);
+  assert.deepEqual(sends,[1]);
+  assert.equal(active(),false);
+  deliver({codigo:1});
+  await c.settled();
+  assert.deepEqual(sends,[1,0]);
+  assert.deepEqual(notices.filter(n=>n.phase==='accepted').map(n=>n.code),[0]);
+});
+
+test('cámara cerrada, página oculta y pérdida WSS desarman con estado real de STOP', async () => {
+  for (const cause of ['cierre','página oculta','desconexión WSS']) {
+    const {controller:c,sends,access,notices} = setup();
+    if (cause === 'desconexión WSS') access.stop = false;
+    if (cause === 'cierre') c.close();
+    else c.fail(cause);
+    await c.settled();
+    assert.equal(c.state,cause === 'cierre' ? 'DESARMADO' : 'ERROR');
+    if (access.stop) assert.deepEqual(sends,[0]);
+    else assert.ok(notices.some(n=>n.phase==='stopUnavailable'));
+    drive(c,1,500); drive(c,1,900);
+    assert.deepEqual(sends,access.stop ? [0] : []);
+  }
+});
+
+test('error HTTP produce intento STOP; falla de STOP queda sin confirmar', async () => {
+  const {controller:c,sends,notices} = setup({asyncSend:async () => { throw new Error('Timeout'); }});
+  drive(c,1,0); drive(c,1,250); await c.settled();
+  assert.deepEqual(sends,[1,0]);
+  assert.equal(c.state,'ERROR');
+  assert.ok(notices.some(n=>n.phase==='stopUnconfirmed'));
+});

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="es" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://100-30-4-62.nip.io wss://100-30-4-62.nip.io; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>IoT Vision Control · Actividad 5.1</title>
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="./css/styles.css">
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <a class="visually-hidden-focusable skip" href="#workspace">Ir al laboratorio</a>
+  <header class="topbar">
+    <div class="container-fluid shell bar">
+      <a class="brand" href="#workspace"><img src="./assets/favicon.svg" alt="" width="38" height="38"> IoT&nbsp;Vision&nbsp;Control</a>
+      <nav aria-label="Secciones"><a href="#guia">Guía de gestos</a><a href="#conexion">Conexión</a></nav>
+      <button id="stop" class="btn stop" type="button" aria-keyshortcuts="Escape"><span aria-hidden="true">■</span> DETENER <kbd>Esc</kbd></button>
+    </div>
+  </header>
+
+  <main id="workspace" class="container-fluid shell">
+    <div class="intro">
+      <div>
+        <h1>IoT Vision Control</h1>
+        <p>Laboratorio de visión por computadora — Actividad 5.1</p>
+      </div>
+      <div class="security"><span>Estado de seguridad</span><strong id="security-state" aria-live="polite">DESARMADO</strong></div>
+    </div>
+
+    <div class="layout">
+      <section class="camera-section" aria-labelledby="camera-title">
+        <div class="section-title"><h2 id="camera-title">Cámara y seguimiento</h2><span id="count" class="mono">0 / 42 landmarks</span></div>
+        <div id="viewport" class="viewport mirrored">
+          <video id="video" playsinline muted></video>
+          <canvas id="canvas" aria-hidden="true"></canvas>
+          <div id="standby" class="standby">
+            <svg class="viewfinder" viewBox="0 0 108 108" aria-hidden="true"><path d="M10 34V10h24m40 0h24v24m0 40v24H74m-40 0H10V74"/><path d="M32 39h31a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H32a6 6 0 0 1-6-6V45a6 6 0 0 1 6-6Zm37 11 13-8v24l-13-8"/></svg>
+            <strong>Inicia la cámara</strong>
+            <span>El video se procesa en este navegador.</span>
+          </div>
+        </div>
+        <div class="camera-toolbar">
+          <button class="btn primary" type="button" id="start-camera">Iniciar cámara</button>
+          <button class="btn outline" type="button" id="close-camera" disabled>Cerrar cámara</button>
+          <button class="btn outline" type="button" id="calibrate" disabled>Calibrar</button>
+          <label class="form-check form-switch mirror"><input class="form-check-input" id="mirror" type="checkbox" checked> Vista espejo</label>
+        </div>
+        <p id="calibration-hint" class="hint" aria-live="polite">La calibración verifica las manos anatómicas y los ejes de control.</p>
+        <div class="hand-strip">
+          <div><i class="dot left"></i><strong>Izquierda anatómica</strong><span id="left-hand">Sin detección</span></div>
+          <div><i class="dot right"></i><strong>Derecha anatómica</strong><span id="right-hand">Sin detección</span></div>
+        </div>
+      </section>
+
+      <aside class="inspector" aria-labelledby="gesture-title">
+        <div class="section-title"><h2 id="gesture-title">Lectura de gestos</h2><span id="angle" class="mono">—°</span></div>
+        <p class="muted">Orientación del índice derecho</p>
+        <div id="compass" class="compass" role="group" aria-label="Ocho direcciones del índice">
+          <span class="compass-center" aria-hidden="true">+</span>
+        </div>
+        <dl class="readings">
+          <div><dt>Gesto candidato</dt><dd id="candidate">—</dd></div>
+          <div><dt>Gesto estable</dt><dd id="stable">—</dd></div>
+          <div><dt>Comando solicitado</dt><dd id="requested">—</dd></div>
+          <div><dt>Aceptación HTTP</dt><dd id="http-result">—</dd></div>
+          <div><dt>Último evento WSS</dt><dd id="ws-event">—</dd></div>
+          <div><dt>Correlación REST y WSS</dt><dd id="correlation">—</dd></div>
+        </dl>
+        <p class="hint">Ejecución física sin verificar.</p>
+      </aside>
+    </div>
+
+    <section class="band" id="conexion" aria-labelledby="connection-title">
+      <div class="section-title"><h2 id="connection-title">Conexión de laboratorio</h2><span id="mode" class="mono">Modo local</span></div>
+      <dl class="services">
+        <div><dt>Cámara</dt><dd id="camera-state">Desconectado</dd></div>
+        <div><dt>API AWS</dt><dd id="api-state">Sin verificar</dd></div>
+        <div><dt>WebSocket</dt><dd id="wss-state">Desconectado</dd></div>
+        <div><dt>RDS</dt><dd id="rds-state">Sin verificar</dd></div>
+      </dl>
+      <div class="connection-grid">
+        <form id="login">
+          <h3>Sesión de comprador</h3>
+          <div class="login-fields">
+            <label for="email">Correo<input class="form-control" id="email" type="email" autocomplete="username" maxlength="254" required></label>
+            <label for="password">Contraseña<input class="form-control" id="password" type="password" autocomplete="off" maxlength="128" required></label>
+          </div>
+          <div class="actions">
+            <button id="sign-in" class="btn outline" type="submit" disabled>Iniciar sesión</button>
+            <button id="sign-out" class="btn outline" type="button" disabled>Cerrar sesión</button>
+          </div>
+          <p id="session" class="hint" aria-live="polite">Sesión sin iniciar.</p>
+        </form>
+        <div>
+          <h3>Envío remoto</h3>
+          <p id="unit" class="unit">Unidad autorizada pendiente.</p>
+          <p id="dispatch" class="hint">Despacho sin verificar.</p>
+          <label class="form-check check"><input class="form-check-input" type="checkbox" id="hardware" disabled>
+            <span>Confirmo que todo el hardware está desconectado.</span></label>
+          <div class="actions">
+            <button id="enable" class="btn primary" type="button" disabled>Habilitar envío</button>
+            <button id="disable" class="btn outline" type="button" disabled>Deshabilitar envío</button>
+          </div>
+          <p id="remote-hint" class="hint">El envío remoto requiere el origen autorizado de GitHub Pages.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="guia" aria-labelledby="guide-title">
+      <div class="section-title"><h2 id="guide-title">Guía visual de gestos</h2></div>
+      <p class="muted">Mantén visibles ambas manos. Para mover, cierra la mano izquierda. Para una función auxiliar, cierra la derecha.</p>
+      <div id="guides" class="guides"></div>
+    </section>
+
+    <section class="band" aria-labelledby="events-title">
+      <div class="section-title"><h2 id="events-title">Consola de eventos</h2><span class="mono">Últimos 50</span></div>
+      <ol id="events" class="events" aria-label="Eventos del laboratorio" tabindex="0">
+        <li><span>—</span><span>Listo para iniciar en modo local.</span></li>
+      </ol>
+      <p id="announcement" class="visually-hidden" role="status"></p>
+    </section>
+  </main>
+  <footer class="container-fluid shell credits">
+    <div><strong>Diego Yorel Castelán Silva</strong><span>Ingeniería en Sistemas Computacionales</span></div>
+    <div><strong>Tecnológico Nacional de México, Campus Pachuca</strong><span>Implementación de Soluciones IoT · Actividad 5.1</span><span>Docente: M.C. Víctor Manuel Pinedo Fernández</span></div>
+  </footer>
+</body>
+</html>

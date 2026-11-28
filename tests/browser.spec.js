@@ -1,0 +1,217 @@
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { hand, FIST, INDEX } from './hands.js';
+
+const path = '/practica-5-1-cv-iot/';
+for (const [name,width,height] of [['escritorio',1440,950],['móvil vertical',390,844],['móvil horizontal',844,390],['móvil estrecho',320,640]]) {
+  test(name + ' conserva diseño, foco y STOP accesible', async ({page}) => {
+    await page.setViewportSize({width,height});
+    await page.goto(path);
+    await expect(page.getByRole('heading',{name:'IoT Vision Control'})).toBeVisible();
+    await expect(page.locator('#security-state')).toHaveText('DESARMADO');
+    await expect(page.locator('#mode')).toHaveText('Modo local');
+    await expect(page.locator('#sign-in')).toBeDisabled();
+    await expect(page.locator('#enable')).toBeDisabled();
+    await expect(page.locator('#guides figure')).toHaveCount(13);
+    await expect(page.locator('#compass span')).toHaveCount(9);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link',{name:'Ir al laboratorio'})).toBeFocused();
+    const stop=page.getByRole('button',{name:/DETENER/});
+    await stop.focus();
+    expect(await stop.evaluate(node=>getComputedStyle(node).outlineWidth)).toBe('3px');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#announcement')).toContainText('DETENER local');
+  });
+}
+
+test('Chrome carga MediaPipe real y captura de prueba en localhost sin tráfico externo', async ({page}) => {
+  const seen = [], errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    seen.push(url.href);
+    return url.hostname === 'localhost' ? route.continue() : route.abort();
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible',{timeout:25000});
+  await expect(page.locator('#security-state')).toHaveText('LOCAL');
+  await expect.poll(()=>page.locator('#video').evaluate(video=>video.currentTime)).toBeGreaterThan(.15);
+  const original = await page.locator('#video').boundingBox();
+  const overlay = await page.locator('#canvas').boundingBox();
+  expect(overlay).toEqual(original);
+  await page.locator('#mirror').uncheck();
+  await expect(page.locator('#viewport')).not.toHaveClass(/mirrored/);
+  await page.locator('#calibrate').click();
+  await expect(page.locator('#calibration-hint')).toContainText('1 de 4');
+  await page.locator('#close-camera').click();
+  await expect(page.locator('#security-state')).toHaveText('DESARMADO');
+  expect(await page.locator('#video').evaluate(video=>video.srcObject)).toBeNull();
+  expect(seen.some(url=>url.endsWith('.task'))).toBeTruthy();
+  expect(seen.some(url=>url.endsWith('.wasm'))).toBeTruthy();
+  expect(seen.every(url=>new URL(url).hostname==='localhost')).toBeTruthy();
+  expect(errors).toEqual([]);
+  expect(await page.evaluate(()=>({local:localStorage.length,session:sessionStorage.length}))).toEqual({local:0,session:0});
+});
+
+test('permisos de cámara denegados se muestran y permiten reintento', async ({page}) => {
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+      throw new DOMException('fixture','NotAllowedError');
+    }});
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Error');
+  await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await expect(page.locator('#calibration-hint')).toContainText('Permiso de cámara denegado');
+  await expect(page.locator('#start-camera')).toBeEnabled();
+});
+
+test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
+  const origin='https://yori7v7.github.io';
+  const boundary=[];
+  await page.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!==origin || !url.pathname.startsWith(path)) { boundary.push(url.href); return route.abort(); }
+    const file=url.pathname.slice(path.length) || 'index.html';
+    const type=file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css'
+      : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
+    if (file==='js/hand-tracker.js') {
+      return route.fulfill({contentType:type,body:`export class HandTracker {
+        constructor(options){this.options=options}
+        async start(){window.pushHands=this.options.onFrame;return true}
+        stop(){delete window.pushHands}
+      }`});
+    }
+    return route.fulfill({contentType:type,body:await readFile(new URL('../'+file,import.meta.url))});
+  });
+  await page.addInitScript(()=>{
+    const fixture={requests:[], sockets:[], revision:'705,921', dispatch:'sin_dispositivo', issued:0};
+    window.fixture=fixture;
+    const ticket=()=>String(++fixture.issued).padStart(43,'z');
+    const token='x'.repeat(43);
+    const time='2026-11-27T01:02:03.123456';
+    const row=(id,code,name)=>({id_comando:id,id_vehiculo:1,nombre:name,codigo:code,descripcion:null,activo:true});
+    const initial={tipo_evento:'estado_actual',id_vehiculo:1,comando:null,codigo:null,timestamp:null,estado:null};
+    window.WebSocket=class extends EventTarget {
+      constructor(url,protocols){
+        super(); this.url=url; this.protocols=protocols; this.protocol='iot43'; this.readyState=0;
+        fixture.sockets.push(this);
+        setTimeout(()=>{if(this.readyState!==0)return;this.readyState=1;this.dispatchEvent(new Event('open'));this.frame(initial);},15);
+      }
+      frame(data){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(data)}));}
+      close(){this.readyState=3;this.dispatchEvent(new Event('close'));}
+    };
+    window.fetch=async (url,options)=>{
+      const p=new URL(url).pathname;
+      fixture.requests.push({path:p,method:options.method,body:options.body});
+      if(p==='/')return Response.json({status:'ok',service:'Doble',environment:'development'});
+      if(p==='/health/database')return Response.json({status:'ok',database:'available'});
+      if(p==='/plataforma/sesion'&&options.method==='POST'){
+        return Response.json({token,id:7,rol:'usuario',nombre:'Cuenta ficticia',vehiculo:null,
+          vence:new Date(Date.now()+60000).toISOString()});
+      }
+      if(p==='/plataforma/sesion'&&options.method==='DELETE')return new Response(null,{status:204});
+      if(options.headers.Authorization!=='Bearer '+token)return new Response(null,{status:401});
+      if(p==='/plataforma/vehiculos')return Response.json([{id_vehiculo:1,nombre:'Unidad ficticia'}]);
+      if(p.endsWith('/vehiculos/1'))return Response.json({id_vehiculo:1,nombre:'Unidad ficticia',activo:true,
+        modelo:'Mini RC Forklift HJ2025-1D',descripcion:null,microcontrolador:null,fecha_registro:null});
+      if(p.endsWith('/despacho'))return Response.json({estado:fixture.dispatch,demo_original:false,
+        demo_original_pendiente:false,revision_comandos:fixture.revision});
+      if(p.endsWith('/comandos'))return Response.json([row(705,0,'DETENER'),row(921,8,'DERECHA')]
+        .filter(entry=>fixture.revision.split(',').includes(String(entry.id_comando))));
+      if(p.endsWith('/ticket'))return Response.json({ticket:ticket()},{status:201});
+      if(p.endsWith('/movimientos')){
+        const {id_comando}=JSON.parse(options.body);
+        const common={id_vehiculo:1,id_comando,comando:id_comando===705?'DETENER':'DERECHA',
+          codigo:id_comando===705?0:8,conectado:false,origen:'API'};
+        const ws=fixture.sockets.at(-1);
+        if(ws.readyState===1)ws.frame({...common,id_evento:String(fixture.requests.length).padStart(32,'0'),
+          tipo_evento:'movimiento',timestamp:time});
+        return Response.json({...common,resultado:'ok',fecha_actualizacion:time});
+      }
+      throw new Error('Ruta imprevista: '+p);
+    };
+  });
+  await page.goto(origin+path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect=await page.locator('#video').evaluate(v=>v.videoWidth/v.videoHeight);
+  const opts={aspect};
+  const feed = (hands,times) => page.evaluate(({hands,times,aspect})=>times.forEach(now=>window.pushHands(hands,aspect,now)),{hands,times,aspect});
+  await page.locator('#calibrate').click();
+  const right=hand('Right',FIST,opts), left=hand('Left',FIST,opts);
+  const up=hand('Right',INDEX,opts), across=hand('Right',INDEX,{aspect,direction:90});
+  for(const [index,shape] of [right,left,up,across].entries()){
+    await feed([shape],[0,100,200,350].map(t=>t+index*500));
+  }
+  await expect(page.locator('#calibration-hint')).toContainText('Calibración válida');
+  await feed([across,left],[2000,2250]);
+  await expect(page.locator('#count')).toHaveText('42 / 42 landmarks');
+  await expect(page.locator('#stable')).toHaveText('DERECHA');
+  await expect(page.locator('#http-result')).toHaveText('Sin solicitud HTTP.');
+  await page.locator('#email').fill('ejemplo@example.invalid');
+  await page.locator('#password').fill('SOLO-FIXTURE');
+  await page.locator('#sign-in').click();
+  await expect(page.locator('#password')).toHaveValue('');
+  await expect(page.locator('#wss-state')).toHaveText('Disponible');
+  await expect(page.locator('#ws-event')).toContainText('Estado inicial');
+  await expect(page.locator('#enable')).toBeDisabled();
+  await page.locator('#hardware').check();
+  await page.locator('#enable').click();
+  await feed([across,left],[2400,2650,2700]);
+  await expect(page.locator('#correlation')).toContainText('Evento compatible');
+  await expect(page.locator('#http-result')).toHaveText('Aceptado por HTTP.');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#http-result')).toContainText('Evento WSS compatible');
+  await expect(page.locator('#ws-event')).toContainText('DETENER');
+  await page.evaluate(()=>window.fixture.sockets[0].close());
+  await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await expect.poll(()=>page.evaluate(()=>window.fixture.issued)).toBe(2);
+  await expect(page.locator('#wss-state')).toHaveText('Disponible');
+  await feed([across,left],[3000,3350]);
+  await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await page.locator('#enable').click();
+  await page.evaluate(()=>{window.fixture.revision='705';});
+  await expect(page.locator('#security-state')).toHaveText('ERROR',{timeout:6500});
+  await expect(page.locator('#enable')).toBeEnabled();
+  await page.locator('#enable').click();
+  await feed([across,left],[4000,4350]);
+  await expect(page.locator('#requested')).toHaveText('DERECHA · Sin envío');
+  await page.evaluate(()=>{window.fixture.dispatch='disponible_sin_ack';});
+  await expect(page.locator('#security-state')).toHaveText('ERROR',{timeout:6500});
+  await expect(page.locator('#http-result')).toContainText('DETENER no pudo enviarse');
+  await page.evaluate(()=>{window.fixture.dispatch='inhibido';});
+  await expect(page.locator('#enable')).toBeEnabled({timeout:6500});
+  await page.locator('#enable').click();
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await expect(page.locator('#http-result')).toContainText('Evento WSS compatible');
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.locator('#enable').click();
+  await page.context().setOffline(true);
+  await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await expect(page.locator('#api-state')).toHaveText('No disponible');
+  await expect(page.locator('#rds-state')).toHaveText('Sin verificar');
+  await expect(page.locator('#http-result')).toContainText('DETENER no pudo enviarse');
+  await page.context().setOffline(false);
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#session')).toHaveText('Sesión sin iniciar.');
+  const details=await page.evaluate(()=>({
+    orderIds:window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')).map(r=>JSON.parse(r.body).id_comando),
+    protocols:window.fixture.sockets.map(s=>s.protocols),local:localStorage.length,session:sessionStorage.length,
+  }));
+  expect(details.orderIds).toEqual([921,705,705,705,705]);
+  expect(details.protocols.map(p=>p[0])).toEqual(['iot43','iot43']);
+  expect(details.protocols[0][1]).not.toEqual(details.protocols[1][1]);
+  expect(details.local+details.session).toBe(0);
+  expect(boundary).toEqual([]);
+});
