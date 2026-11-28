@@ -14,6 +14,12 @@ const fixed = (value, places = 2, unit = '') => Number.isFinite(value) ? value.t
 const vector = values => values ? '(' + values.map(value => fixed(value)).join(', ') + ')' : '—';
 const checked = value => value === true ? 'Sí' : value === false ? 'No' : '—';
 
+function rightGeometry(analysis) {
+  const right = analysis?.bySide.Right;
+  const detection = analysis?.detections.find(item => item.side === 'Right');
+  return { shape: right?.directional ?? detection?.directional, view: right?.view ?? detection?.view };
+}
+
 function handRows(analysis, side, control) {
   const hand = analysis?.bySide?.[side];
   const detection = analysis?.detections?.find(item => item.side === side) ??
@@ -37,13 +43,22 @@ function handRows(analysis, side, control) {
       hasAction ? fixed(control.elapsedMs, 0, ' ms') : '—'],
   ];
   if (side === 'Right') {
-    const index = DIRECTIONS.findIndex(([code]) => code === actual);
-    rows.push(['Vector original (palmas)', vector(hand?.rawIndex)],
-      ['Vector del operador (palmas)', vector(hand?.operatorIndex)],
-      ['Ángulo original', fixed(hand?.rawAngle, 1, '°')],
+    const { shape, view } = rightGeometry(analysis);
+    const index = DIRECTIONS.findIndex(([code]) => code === analysis?.angularSector);
+    rows.push(['Vector original (palmas)', vector(view?.rawIndex)],
+      ['Vector del operador (palmas)', vector(view?.operatorIndex)],
+      ['Ángulo original (5→8)', fixed(view?.raw, 1, '°')],
+      ['Ángulo en ejes del operador', fixed(analysis?.operatorAngle, 1, '°')],
       ['Ángulo corregido', fixed(analysis?.degrees, 1, '°')],
       ['Sector direccional', index >= 0 ? DIRECTIONS[index][1] + ' · ' + index * 45 + '°' : '—'],
-      ['Longitud proyectada / palma', fixed(hand?.projected)]);
+      ['Longitud proyectada / palma', fixed(view?.projected)],
+      ['Postura direccional', shape?.valid ? 'Válida' : shape?.reason ?? '—'],
+      ['Fuente anatómica', shape?.source ?? '—'],
+      ...fingerNames.map((name, i) => {
+        const finger = shape?.fingers[i];
+        return [name + ' · postura direccional', finger ? finger.state + ' · cuerda/cadena ' +
+          fixed(finger.ratio) + ' · avance/palma ' + fixed(finger.advance) : '—'];
+      }));
   } else {
     const ok = hand?.ok;
     const lights = hand?.lights;
@@ -108,38 +123,66 @@ function circularRange(samples, key) {
 
 function measurement(analysis, control) {
   const { Right: right, Left: left } = analysis.bySide;
+  const { shape, view } = rightGeometry(analysis);
   const names = { ambiguous: 'AMBIGUO', lost: 'SIN SEGUIMIENTO COMPLETO', conflict: 'CONFLICTO' };
+  const candidate = analysis.code === null ? names[analysis.kind] : commandLabel(analysis.code);
+  const stable = control?.stable == null ? null : commandLabel(control.stable);
   return {
-    candidate: analysis.code === null ? names[analysis.kind] : commandLabel(analysis.code),
-    stable: control?.stable == null ? null : commandLabel(control.stable),
+    candidate, stable,
+    rightIndividual: analysis.rightCode === null ? 'SIN CANDIDATO' : commandLabel(analysis.rightCode),
+    sector: analysis.angularSector === null ? null : commandLabel(analysis.angularSector),
+    outcome: analysis.kind === 'lost' && stable === 'DETENER' ? 'DETENER · seguimiento incompleto' : candidate,
+    source: shape?.source,
+    rightMeasures: shape?.fingers.map(finger => finger && ({
+      state: finger.state, ratio: finger.ratio, advance: finger.advance, depth: finger.depth,
+      mcp: finger.mcp, joint: finger.minimumJoint, palmDistance: finger.palmDistance,
+    })),
     left: left?.posture.map((state, i) => postures[state] + (i === 0 ? thumbDetails[left.thumbState] ?? '' : '')),
     right: right?.posture.map((state, i) => postures[state] + (i === 0 ? thumbDetails[right.thumbState] ?? '' : '')),
-    rawAngle: right?.rawAngle, degrees: analysis.degrees, projected: right?.projected,
+    rawAngle: view?.raw, operatorAngle: analysis.operatorAngle, degrees: analysis.degrees, projected: view?.projected,
     pinch: left?.pinch, pinchImage: left?.pinchImage, lSpread: left?.lSpread, vSpread: left?.vSpread,
+    rightRejection: right?.fist ? null : shape?.reason ?? (analysis.rightCode === null ? view?.reason : null),
     rejections: [...new Set([analysis.reason, left?.reason, right?.reason].filter(text => text && text !== 'Puño neutral.'))],
   };
 }
 
 function captureReport(samples, context) {
   const candidates = totals(samples.map(sample => sample.candidate));
+  const preview = totals(samples.map(sample => sample.rightIndividual));
+  const sectors = totals(samples.map(sample => sample.sector));
   const fingerSummary = key => fingerNames.map((name, i) =>
     name + ' = ' + distribution(totals(samples.map(sample => sample[key]?.[i])))).join('\n');
+  const compactness = fingerNames.map((name,i) => {
+    const readings = samples.map(sample => sample.rightMeasures?.[i]).filter(Boolean);
+    return name + ' = ' + distribution(totals(readings.map(m => m.state))) +
+      ' | cuerda/cadena ' + range(readings,'ratio') + ' | avance/palma ' + range(readings,'advance') +
+      ' | profundidad/palma ' + range(readings,'depth') + ' | distancia a palma ' + range(readings,'palmDistance') +
+      ' | inclinación MCP ' + range(readings,'mcp',1,'°') + ' | articulación mínima ' + range(readings,'joint',1,'°');
+  }).join('\n');
   return [
     'IoT Vision Control · Captura local de gesto',
     summarizeCoordinates(context),
     'Muestras = ' + samples.length,
     'Candidato predominante = ' + (candidates[0]?.[0] ?? '—'),
     'Distribución de candidatos = ' + distribution(candidates),
+    'Candidato individual derecho predominante = ' + (preview[0]?.[0] ?? '—'),
+    'Distribución individual derecha = ' + distribution(preview),
+    'Sector angular predominante = ' + (sectors[0]?.[0] ?? '—'),
+    'Fuentes anatómicas = ' + distribution(totals(samples.map(sample => sample.source))),
+    'Resultado operativo combinado = ' + distribution(totals(samples.map(sample => sample.outcome))),
     'Gesto estable = ' + (samples.at(-1)?.stable ?? '—'),
     'Izquierda\n' + fingerSummary('left'),
     'Derecha\n' + fingerSummary('right'),
+    'Compactación direccional derecha\n' + compactness,
     'Ángulo original = ' + circularRange(samples, 'rawAngle'),
+    'Ángulo en ejes del operador = ' + circularRange(samples, 'operatorAngle'),
     'Ángulo corregido = ' + circularRange(samples, 'degrees'),
     'Proyección / palma = ' + range(samples, 'projected'),
     'Pinza 3D / palma = ' + range(samples, 'pinch'),
     'Pinza proyectada / palma = ' + range(samples, 'pinchImage'),
     'Separación pulgar–índice = ' + range(samples, 'lSpread', 1, '°'),
     'Separación índice–medio = ' + range(samples, 'vSpread', 1, '°'),
+    'Rechazo individual derecho = ' + distribution(totals(samples.map(sample => sample.rightRejection)).slice(0, 5)),
     'Motivos de rechazo = ' + distribution(totals(samples.flatMap(sample => sample.rejections)).slice(0, 5)),
   ].join('\n\n');
 }
@@ -245,7 +288,7 @@ export class Diagnostics {
       return;
     }
     this.ui.text('diag-capture-status', now < start ?
-      'Coloca ambas manos · ' + Math.ceil((start - now) / 1000) + ' s' :
+      'Coloca ambas manos, o sólo la derecha para vista previa · ' + Math.ceil((start - now) / 1000) + ' s' :
       'Mantén el gesto · ' + Math.ceil((end - now) / 1000) + ' s');
   }
 

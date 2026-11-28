@@ -229,8 +229,61 @@ test('L sostenida con ruido se emite una vez y la captura local distingue espera
   expect(report).toContain('Gesto estable = LUCES');
   expect(report).toContain('Motivos de rechazo');
   expect(report).not.toContain('DETENER (');
-  expect(report).not.toMatch(/Bearer|Authorization|landmarks|https:\/\//i);
+  expect(report).toContain('Fuentes anatómicas = world landmarks');
+  expect(report).not.toMatch(/Bearer|Authorization|\b(?:landmarks|worldLandmarks)\s*[:=]|\{\s*"x"\s*:|https:\/\//i);
   expect(outside).toEqual([]);
+});
+
+test('una sola derecha tiene vista previa y captura, mientras que la pérdida real bloquea la operación', async ({page}) => {
+  const requests = [];
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.hostname !== 'localhost' || method !== 'GET') {
+      requests.push({ url:url.href, method });
+      return route.abort();
+    }
+    return url.pathname.endsWith('/js/hand-tracker.js')
+      ? route.fulfill({ contentType:'text/javascript', body:trackerDouble }) : route.continue();
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.clipboard,'writeText',{value:async text => { window.copiedGesture=text; }});
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  await page.locator('#diagnostics summary').click();
+  const aspect = await page.locator('#video').evaluate(video => video.videoWidth/video.videoHeight);
+  const left = naturalHand('Left',FIST,{aspect,thumbType:'across'});
+  const right = naturalHand('Right',INDEX,{aspect,direction:135,tilt:-16,turn:12,
+    thumbType:'across',inclinations:{1:[74,92,108],2:[72,100,110],3:[60,115,168]}});
+  const feed = (hands, times) => page.evaluate(({hands,times,aspect}) =>
+    times.forEach(now=>window.pushHands(hands,aspect,now)),{hands,times,aspect});
+  await feed([right],[0,250,500]);
+  await expect(page.locator('#count')).toHaveText('21 / 42 landmarks');
+  await expect(page.locator('#right-preview')).toHaveText('RETROCEDER DERECHA · postura válida');
+  await expect(page.locator('#combined-state')).toHaveText('Bloqueada · seguimiento incompleto');
+  await expect(page.locator('#requested')).toHaveText('—');
+  await expect(page.locator('#enable')).toBeDisabled();
+  await feed([right,left],[600,850]);
+  await expect(page.locator('#stable')).toHaveText('RETROCEDER DERECHA');
+  await feed([right],[900,1099]);
+  await expect(page.locator('#stable')).toHaveText('RETROCEDER DERECHA');
+  await feed([right],[1100]);
+  await expect(page.locator('#stable')).toHaveText('DETENER');
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
+  await expect(page.locator('#combined-state')).toHaveText('DETENER · seguimiento incompleto');
+  await page.clock.install();
+  await page.locator('#capture-diagnostic').click();
+  await page.clock.runFor(3050);
+  await feed([right],[1200,1350,1500]);
+  await page.clock.runFor(2000);
+  await page.locator('#copy-capture').click();
+  const report = await page.evaluate(() => window.copiedGesture);
+  for (const value of ['Candidato individual derecho predominante = RETROCEDER_DERECHA',
+    'Sector angular predominante = RETROCEDER_DERECHA','Resultado operativo combinado = DETENER · seguimiento incompleto',
+    'world landmarks','Compactación direccional derecha']) expect(report).toContain(value);
+  expect(requests).toEqual([]);
 });
 
 test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
@@ -320,6 +373,11 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
   await expect(page.locator('#ws-event')).toContainText('Estado inicial');
   await expect(page.locator('#enable')).toBeDisabled();
   await page.locator('#hardware').check();
+  await feed([across],[2260,2270]);
+  await expect(page.locator('#enable')).toBeDisabled();
+  await expect(page.locator('#right-preview')).toHaveText('DERECHA · postura válida');
+  expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
+  await feed([across,left],[2300]);
   await page.locator('#enable').click();
   await feed([across,left],[2400,2650,2700]);
   await expect(page.locator('#correlation')).toContainText('Evento compatible');

@@ -26,6 +26,8 @@ let lastControl;
 let lastCaptureRender = -Infinity;
 let lastCaptureMessage;
 let strictLightAt = null;
+let previousDirection = null;
+let previousRightPreview = null;
 let reading = null;
 
 const lab = new LabSession({
@@ -102,7 +104,7 @@ const tracker = new HandTracker({
     const sourceMirrored = ui.get('source-mirror').checked;
     const retainLights = strictLightAt !== null && now - strictLightAt <= CONFIG.lightsHoldMs;
     let result = analyzeHands(hands, { aspect, calibration, sourceMirrored,
-      previous: lastControl?.stable, retainLights });
+      previous: previousDirection, previousPreview: previousRightPreview, retainLights });
     if (result.code !== 16) strictLightAt = null;
     else if (!result.bySide.Left.lightsRetained) strictLightAt = now;
     if (stalledSince !== undefined) result.since = stalledSince;
@@ -121,7 +123,10 @@ const tracker = new HandTracker({
     } else {
       controller.update(result, now);
     }
+    previousDirection = result.kind === 'direction' ? result.code : null;
+    previousRightPreview = result.rightCode;
     renderCandidate();
+    renderOperation();
     ui.frame(result, hands, video, displayFlip());
     updateDiagnostics(now);
   },
@@ -157,6 +162,25 @@ function renderCandidate() {
   ui.text('candidate', code === null ? pending[lastAnalysis?.kind] ?? '—' : label(code));
 }
 
+const canArmFromGesture = () => ['direction','auxiliary','stop'].includes(lastAnalysis?.kind);
+function renderOperation() {
+  const result = lastAnalysis;
+  const code = result?.rightCode ?? null;
+  const right = result?.bySide.Right;
+  ui.text('right-preview', code !== null ? label(code) + ' · postura válida' :
+    right?.fist ? 'Puño neutral' : right?.reason ?? '—');
+  let status = '—';
+  if (result) {
+    if (calibrating) status = 'Calibración · vista previa';
+    else if (result.kind === 'lost') status = (lastControl?.stable === 0 ? 'DETENER' : 'Bloqueada') +
+      ' · seguimiento incompleto';
+    else if (result.code !== null) status = label(result.code) + ' · par válido';
+    else status = 'Bloqueada · ' + (result.kind === 'conflict' ? 'conflicto' : 'gesto ambiguo');
+  }
+  ui.text('combined-state', status);
+  ui.get('enable').disabled = !canArmFromGesture() || !access().operate || !!lastControl?.remote || !!lastControl?.busy;
+}
+
 function refreshUi() {
   const { state = 'DESARMADO', remote, stable, busy } = lastControl ?? {};
   ui.text('security-state', state);
@@ -177,7 +201,7 @@ function refreshUi() {
   ui.get('hardware').disabled = !pageAllowed || !lab.session;
   ui.get('sign-in').disabled = !pageAllowed || !!lab.session || !!lab.busy;
   ui.get('sign-out').disabled = !lab.session || !!lab.closing;
-  ui.get('enable').disabled = !access().operate || !!remote || !!busy;
+  renderOperation();
   ui.get('disable').disabled = !remote;
   ui.get('close-camera').disabled = !['Disponible','Iniciando'].includes(cameraState);
   ui.get('start-camera').disabled = ['Disponible','Iniciando'].includes(cameraState);
@@ -251,6 +275,7 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
   lastFrame = [];
   lastAnalysis = null;
   strictLightAt = null;
+  previousDirection = previousRightPreview = null;
   controller.close(reason, error);
   ui.frame(analyzeHands([]), lastFrame, video, false);
   updateDiagnostics(performance.now(), true);
@@ -267,6 +292,7 @@ function startCalibration() {
   calibration = null;
   calibrating = true;
   strictLightAt = null;
+  previousDirection = previousRightPreview = null;
   lastAnalysis = null;
   calibrator.reset({ sourceMirrored: ui.get('source-mirror').checked });
   lastCaptureRender = -Infinity;
@@ -307,7 +333,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.repeat) { event.preventDefault(); controller.stop('DETENER por teclado.'); }
 });
 ui.get('enable').addEventListener('click', () => {
-  if (controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
+  if (canArmFromGesture() && controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
 });
 ui.get('disable').addEventListener('click', () => controller.disable());
 ui.get('hardware').addEventListener('change', event => {

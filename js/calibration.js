@@ -13,6 +13,7 @@ const MAX_PAUSE_MS = 220;
 const MAX_SAMPLES = 48;
 const MAX_DRIFT = 22;
 const MAX_TILT = 12;
+const RIGHT_TOLERANCE = 20;
 const FRAME_MARGIN = 0.035;
 const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const signed = value => ((value + 540) % 360) - 180;
@@ -28,6 +29,7 @@ const messages = {
   index: 'Postura todavía no reconocida. Extiende el índice y recoge los otros dedos.',
   direction: 'Ajusta el índice hacia la dirección indicada.',
   'opposite-side': 'El índice apunta al lado opuesto. Guíate por tu lado derecho físico.',
+  horizontal: 'Apunta hacia tu derecha con el índice casi horizontal.',
   hold: 'Mantén la postura.',
   capturing: 'Capturando muestras.',
   complete: 'Calibración completada. Mantén ambas manos dentro del cuadro.',
@@ -112,12 +114,18 @@ export class Calibration {
     if (!pointing && !closedPose(info.fingers)) return this.reject('fist', now);
     if (pointing && !pointingPose(info.fingers)) return this.reject('index', now);
     const direction = info.direction;
-    if (this.step === 3 && direction !== null && angularDistance(direction, 270) <= 38) {
-      return this.reject('opposite-side', now);
-    }
-    if ((this.step === 2 && (direction === null || angularDistance(direction, 0) > 34)) ||
-        (this.step === 3 && (direction === null || angularDistance(direction, 90) > 38))) {
+    if (this.step === 2 && (direction === null || angularDistance(direction, 0) > 34)) {
       return this.reject('direction', now);
+    }
+    if (this.step === 3) {
+      const shift = Math.max(-MAX_TILT, Math.min(MAX_TILT, this.samples[2].deviation));
+      const corrected = direction === null ? null : direction - shift;
+      if (corrected !== null && angularDistance(corrected, 270) <= 38) {
+        return this.reject('opposite-side', now);
+      }
+      if (corrected === null || angularDistance(corrected, 90) > RIGHT_TOLERANCE) {
+        return this.reject('horizontal', now);
+      }
     }
 
     if (this.capture && now - this.capture.lastAt > MAX_PAUSE_MS) this.capture = null;

@@ -1,4 +1,5 @@
 import { CONFIG, DIRECTIONS } from './config.js';
+import { directionalImage, inspectDirectionalPose } from './directional-pose.js';
 
 export const CONNECTIONS = [
   [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],
@@ -208,55 +209,65 @@ function leftGesture(info, config, retainLights) {
   }
 }
 
-function rightGesture(info, degrees, previous, config) {
+function rightGesture(info, angularSector) {
   if (info.fist) return { candidate: null, reason: 'Puño neutral.' };
-  if (info.posture[1] !== 'ext') return { candidate: null, reason: 'Extiende claramente el índice.' };
-  const compact = fingerInfo => fingerInfo.state === 'flex' || (fingerInfo.state === '?' &&
-    minJoint(fingerInfo) <= 135 && fingerInfo.ratio <= 0.85 &&
-    fingerInfo.palmReach <= 0.18 && fingerInfo.tipToPalm <= 0.92);
-  if (info.posture[0] !== 'flex' || !info.fingers.slice(2).every(compact)) {
-    return { candidate: null, reason: 'Recoge el pulgar y los otros tres dedos.' };
-  }
-  return degrees === null ? { candidate: null, reason: 'Orienta el índice hacia el plano de la imagen.' } :
-    { candidate: sector(degrees, previous, config.hysteresis), reason: null };
+  if (!info.directional.valid) return { candidate: null, reason: info.directional.reason };
+  return angularSector === null ? { candidate: null, reason: info.view?.reason ?? 'Falta una proyección válida del índice.' } :
+    { candidate: angularSector, reason: null };
 }
 
 export function analyzeHands(hands, { aspect = 1, calibration = null, previous = null,
-  sourceMirrored = false, retainLights = false, config = CONFIG } = {}) {
+  previousPreview = null, sourceMirrored = false, retainLights = false, config = CONFIG } = {}) {
   const bySide = {};
   const detections = [];
   let ambiguous = false;
+  const sign = calibration?.axisSign ?? cameraAxisSign(sourceMirrored);
   for (const hand of hands) {
     const label = hand?.label ?? null;
     const side = calibration?.labels?.[label] ?? label;
     const detection = { side, label, score: hand?.score ?? null, reason: null };
     detections.push(detection);
-    const { info, reason } = inspectHandGeometry(hand, aspect, config,
-      calibration?.axisSign ?? cameraAxisSign(sourceMirrored));
     const reliableSide = ['Left','Right'].includes(side) && Number.isFinite(detection.score) &&
       detection.score >= config.handednessScore;
-    if (!info || !reliableSide || bySide[side]) {
+    const { info, reason } = inspectHandGeometry(hand, aspect, config, sign);
+    const right = side === 'Right' && reliableSide && !bySide.Right && (info || reason === 'geometry');
+    const view = right ? directionalImage(hand, aspect, sign, config) : null;
+    const directional = view ? inspectDirectionalPose(hand, aspect, complete(hand.world), info, config) : null;
+    if (right) Object.assign(detection, { view, directional });
+    if ((!info && !directional?.valid) || !reliableSide || bySide[side]) {
       detection.reason = GEOMETRY_REASONS[reason] ?? (reliableSide ?
         'Dos detecciones tienen la misma lateralidad.' : 'Lateralidad sin confianza suficiente.');
       ambiguous = true;
       continue;
     }
     const reference = calibration?.palms?.[side];
-    const scaled = reference ? info.imagePalm / reference : 1;
+    const scaled = reference ? (info?.imagePalm ?? view.palm) / reference : 1;
     if (scaled < 0.34 || scaled > 3.2) {
       detection.reason = 'Distancia de la mano fuera del rango de calibración.';
       ambiguous = true;
       continue;
     }
-    bySide[side] = { ...info, hand, fist: info.posture.every(state => state === 'flex'), scaleDeviation: scaled - 1 };
+    bySide[side] = { ...info, hand, fist: info?.posture.every(state => state === 'flex') ?? false,
+      scaleDeviation: scaled - 1 };
+    if (right) {
+      Object.assign(bySide.Right, { directional: directional ?? { valid:false, fingers:[] }, view });
+      if (!info) {
+        bySide.Right.posture = directional.fingers.map(finger => finger.state === 'recogido' ? 'flex' :
+          finger.state === 'extendido' ? 'ext' : '?');
+      }
+    }
   }
   const { Left: left, Right: right } = bySide;
-  const degrees = right?.direction == null ? null : wrap(right.direction - (calibration?.angleOffset ?? 0));
-  if (right) Object.assign(right, rightGesture(right, degrees, previous, config));
+  const view = right?.view ?? detections.find(detection => detection.side === 'Right' && detection.view)?.view;
+  const operatorAngle = view?.angle ?? null;
+  const degrees = operatorAngle === null ? null : wrap(operatorAngle - (calibration?.angleOffset ?? 0));
+  const paired = !ambiguous && left?.fist && !!right;
+  const angularSector = degrees === null ? null : sector(degrees, paired ? previous : previousPreview, config.hysteresis);
+  if (right) Object.assign(right, rightGesture(right, angularSector));
   if (left) Object.assign(left, leftGesture(left, config, retainLights));
   const rightCode = right?.candidate ?? null;
   const auxiliary = left?.candidate ?? null;
-  const payload = { bySide, detections, degrees, rightCode, auxiliary, leftNeutral: left?.fist === true,
+  const payload = { bySide, detections, degrees, angularSector, operatorAngle, rightCode, auxiliary, leftNeutral: left?.fist === true,
     rightNeutral: right?.fist === true, code: null, reason: null };
   if (ambiguous) return { ...payload, kind: 'ambiguous', reason: detections.find(d => d.reason).reason };
   if (!left || !right) return { ...payload, kind: 'lost',
