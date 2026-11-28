@@ -58,17 +58,20 @@ const statusMessages = {
 };
 
 export class ApiClient {
-  constructor({ base = API_BASE, fetchImpl = globalThis.fetch.bind(globalThis), timeout = CONFIG.requestMs,
+  constructor({ base = API_BASE, fetchImpl = globalThis.fetch.bind(globalThis), timeout,
+    healthTimeout = timeout ?? CONFIG.healthRequestMs, authTimeout = timeout ?? CONFIG.authRequestMs,
     onUnauthorized = () => {} } = {}) {
     this.base = new URL(base);
     this.fetch = fetchImpl;
-    this.timeout = timeout;
+    this.timeout = timeout ?? CONFIG.requestMs;
+    this.healthTimeout = healthTimeout;
+    this.authTimeout = authTimeout;
     this.onUnauthorized = onUnauthorized;
   }
 
-  async request(path, { method = 'GET', token, body, status = 200, validate = () => true } = {}) {
+  async request(path, { method = 'GET', token, body, status = 200, timeout = this.timeout, validate = () => true } = {}) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeout);
+    const timer = setTimeout(() => controller.abort(), timeout);
     const headers = { Accept: 'application/json' };
     if (token) headers.Authorization = 'Bearer ' + token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -101,20 +104,22 @@ export class ApiClient {
   }
 
   login(email, password) {
-    return this.request('/plataforma/sesion', { method: 'POST', body: { email, password },
+    return this.request('/plataforma/sesion', { method: 'POST', body: { email, password }, timeout: this.authTimeout,
       validate: data => opaque(data?.token) && validId(data.id) && validName(data.nombre) &&
         ['usuario','administrador'].includes(data.rol) && data.vehiculo === null &&
         data.vence !== null && validDate(data.vence) && Date.parse(data.vence) > Date.now() });
   }
 
   logout(token) { return this.request('/plataforma/sesion', { method: 'DELETE', token, status: 204 }); }
-  health() { return this.request('/', { validate: d => d?.status === 'ok' && typeof d.service === 'string' &&
+  health() { return this.request('/', { timeout: this.healthTimeout,
+    validate: d => d?.status === 'ok' && typeof d.service === 'string' &&
     ['development','production'].includes(d.environment) }); }
   database() { return this.request('/health/database', {
+    timeout: this.healthTimeout,
     validate: d => d?.status === 'ok' && d.database === 'available',
   }); }
 
-  vehicles(token) { return this.request('/plataforma/vehiculos', { token, validate: rows =>
+  vehicles(token) { return this.request('/plataforma/vehiculos', { token, timeout: this.authTimeout, validate: rows =>
     Array.isArray(rows) && rows.every(row => validId(row?.id_vehiculo) && validName(row.nombre)) &&
     new Set(rows.map(row => row.id_vehiculo)).size === rows.length }); }
 
@@ -123,7 +128,7 @@ export class ApiClient {
     return '/plataforma/vehiculos/' + vehicle;
   }
 
-  vehicle(token, vehicle) { return this.request(this.vehiclePath(vehicle), { token, validate: d =>
+  vehicle(token, vehicle) { return this.request(this.vehiclePath(vehicle), { token, timeout: this.authTimeout, validate: d =>
     d?.id_vehiculo === vehicle && validName(d.nombre) && typeof d.activo === 'boolean' &&
     ['modelo','descripcion','microcontrolador'].every(key => d[key] === null || typeof d[key] === 'string') &&
     validDate(d.fecha_registro) }); }

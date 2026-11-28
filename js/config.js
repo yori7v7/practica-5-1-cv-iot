@@ -34,6 +34,8 @@ export const CONFIG = Object.freeze({
   dispatchPollMs: 3000,
   dispatchFreshMs: 8000,
   requestMs: 5000,
+  healthRequestMs: 25000,
+  authRequestMs: 25000,
   healthPollMs: 12000,
   socketAttempts: 5,
   logLimit: 50,

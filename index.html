@@ -103,9 +103,11 @@
       <div class="section-title"><h2 id="connection-title">Conexión de laboratorio</h2><span id="mode" class="mono">Modo local</span></div>
       <dl class="services">
         <div><dt>Cámara</dt><dd id="camera-state">Desconectado</dd></div>
-        <div><dt>API AWS</dt><dd id="api-state">Sin verificar</dd></div>
+        <div><dt>API AWS</dt><dd id="api-state">Sin verificar</dd>
+          <dd id="api-detail" class="service-detail" aria-live="polite"></dd></div>
         <div><dt>WebSocket</dt><dd id="wss-state">Desconectado</dd></div>
-        <div><dt>RDS</dt><dd id="rds-state">Sin verificar</dd></div>
+        <div><dt>RDS</dt><dd id="rds-state">Sin verificar</dd>
+          <dd id="rds-detail" class="service-detail" aria-live="polite"></dd></div>
       </dl>
       <div class="connection-grid">
         <form id="login">
@@ -119,6 +121,7 @@
             <button id="sign-out" class="btn outline" type="button" disabled>Cerrar sesión</button>
           </div>
           <p id="session" class="hint" aria-live="polite">Sesión sin iniciar.</p>
+          <p id="auth-status" class="auth-status" role="status"></p>
         </form>
         <div>
           <h3>Envío remoto</h3>

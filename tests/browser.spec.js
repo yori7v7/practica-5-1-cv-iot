@@ -8,6 +8,22 @@ const trackerDouble = `export class HandTracker {
   async start(){window.pushHands=this.options.onFrame;return true}
   stop(){delete window.pushHands}
 }`;
+const platformOrigin = 'https://yori7v7.github.io';
+
+async function servePlatformFixture(page, boundary) {
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== platformOrigin || !url.pathname.startsWith(path)) {
+      boundary.push(url.origin + url.pathname);
+      return route.abort();
+    }
+    const file = url.pathname.slice(path.length) || 'index.html';
+    const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css'
+      : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
+    if (file === 'js/hand-tracker.js') return route.fulfill({contentType:type,body:trackerDouble});
+    return route.fulfill({contentType:type,body:await readFile(new URL('../'+file,import.meta.url))});
+  });
+}
 for (const [name,width,height] of [['escritorio',1440,950],['móvil vertical',390,844],['móvil horizontal',844,390],['móvil estrecho',320,640]]) {
   test(name + ' conserva diseño, foco y STOP accesible', async ({page}) => {
     await page.setViewportSize({width,height});
@@ -286,15 +302,40 @@ test('la brújula distingue un candidato inmediato del gesto confirmado y limpia
   await expect(arrows).toHaveCount(0);
   await expect(preview).toHaveAttribute('aria-label','RETROCEDER DERECHA');
   await feed([diagonal],[900]);
-  await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
+  await expect(page.locator('#compass-stop')).not.toHaveAttribute('data-active','');
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
   await feed([left,right],[950,1200]);
   await expect(arrows).toHaveAttribute('aria-label','DERECHA');
   await page.keyboard.press('Escape');
   await expect(arrows).toHaveCount(0);
   await expect(preview).toHaveAttribute('aria-label','DERECHA');
-  await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
+  await expect(page.locator('#compass-stop')).not.toHaveAttribute('data-active','');
   await expect(page.locator('#requested')).toHaveText('DETENER · Local');
   expect(writes).toEqual([]);
+});
+
+test('el centro indica ambos puños y se apaga al abrirlos o perderlos sin borrar DETENER operativo', async ({page}) => {
+  await page.route('**/js/hand-tracker.js', route =>
+    route.fulfill({contentType:'text/javascript',body:trackerDouble}));
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth / v.videoHeight);
+  const left = hand('Left',FIST,{aspect}), right = hand('Right',FIST,{aspect});
+  const feed = (hands, now) => page.evaluate(({hands,aspect,now}) =>
+    window.pushHands(hands,aspect,now),{hands,aspect,now});
+  const center = page.locator('#compass-stop');
+  await feed([left,right],0);
+  await expect(center).toHaveAttribute('data-active','');
+  await feed([naturalHand('Left','EEEEE',{aspect}),naturalHand('Right','EEEEE',{aspect})],40);
+  await expect(center).not.toHaveAttribute('data-active','',{timeout:1500});
+  await expect(page.locator('#stable')).toHaveText('DETENER');
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
+  await feed([left,right],80);
+  await expect(center).toHaveAttribute('data-active','');
+  await feed([],120);
+  await expect(center).not.toHaveAttribute('data-active','');
+  await expect(page.locator('#combined-state')).toHaveText('DETENER · seguimiento incompleto');
 });
 
 test('cada dirección ilumina la vista previa de la derecha sola y desaparece al perder la postura', async ({page}) => {
@@ -399,20 +440,144 @@ test('una sola derecha tiene vista previa y captura, mientras que la pérdida re
   expect(requests).toEqual([]);
 });
 
-test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
-  const origin='https://yori7v7.github.io';
+test('el formulario informa rechazos y limpia credenciales y sesiones incompletas', async ({page}) => {
   const boundary=[];
-  await page.route('**/*',async route=>{
-    const url=new URL(route.request().url());
-    if (url.origin!==origin || !url.pathname.startsWith(path)) { boundary.push(url.href); return route.abort(); }
-    const file=url.pathname.slice(path.length) || 'index.html';
-    const type=file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css'
-      : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
-    if (file==='js/hand-tracker.js') {
-      return route.fulfill({contentType:type,body:trackerDouble});
-    }
-    return route.fulfill({contentType:type,body:await readFile(new URL('../'+file,import.meta.url))});
+  await servePlatformFixture(page, boundary);
+  await page.clock.install();
+  await page.addInitScript(()=>{
+    const fixture=window.authFixture={mode:'reject',revocations:0,submissions:0,validPayload:false};
+    const token='v'.repeat(43);
+    window.fetch=async (url, options)=>{
+      const endpoint=new URL(url).pathname;
+      if(endpoint==='/')return Response.json({status:'ok',service:'Doble',environment:'development'});
+      if(endpoint==='/health/database')return Response.json({status:'ok',database:'available'});
+      if(endpoint==='/plataforma/sesion' && options.method==='DELETE'){
+        fixture.revocations++;
+        return new Response(null,{status:204});
+      }
+      if(endpoint==='/plataforma/sesion'){
+        fixture.submissions++;
+        const credentials=JSON.parse(options.body);
+        fixture.validPayload=credentials.email==='operador@example.invalid' && credentials.password==='FICTICIO-1234';
+        if(fixture.mode==='reject')return Response.json({detail:'RESPUESTA-PRIVADA-DE-PRUEBA'},{status:401});
+        if(fixture.mode==='network')throw new TypeError('RESPUESTA-PRIVADA-DE-PRUEBA');
+        if(fixture.mode==='timeout')return new Promise((_,reject)=>options.signal
+          .addEventListener('abort',()=>reject(options.signal.reason),{once:true}));
+        if(fixture.mode==='invalid')return Response.json({token:'INCOMPATIBLE',rol:'usuario'});
+        return Response.json({token,id:7,rol:fixture.mode==='admin'?'administrador':'usuario',
+          nombre:'Comprador ficticio',vehiculo:null,vence:new Date(Date.now()+60000).toISOString()});
+      }
+      if(endpoint==='/plataforma/vehiculos')return Response.json(fixture.mode==='no-unit'?[]:
+        [{id_vehiculo:1,nombre:'Unidad ficticia'}]);
+      if(endpoint.endsWith('/vehiculos/1'))return Response.json({id_vehiculo:1,nombre:'Unidad ficticia',activo:false,
+        modelo:null,descripcion:null,microcontrolador:null,fecha_registro:null});
+      if(endpoint.endsWith('/despacho'))return Response.json({estado:'inhibido',demo_original:false,
+        demo_original_pendiente:false,revision_comandos:''});
+      if(endpoint.endsWith('/comandos'))return Response.json([]);
+      throw new Error('Ruta inesperada del doble');
+    };
   });
+  await page.goto(platformOrigin+path);
+  const secret=page.locator('#password'), email=page.locator('#email'), button=page.locator('#sign-in');
+  const auth=page.locator('#auth-status');
+  await email.fill('operador@example.invalid');
+  await button.click();
+  expect(await page.evaluate(()=>window.authFixture.submissions)).toBe(0);
+  const submit=async mode=>{
+    await page.evaluate(value=>{window.authFixture.mode=value;},mode);
+    await secret.fill('FICTICIO-1234');
+    await button.click();
+    await expect(secret).toHaveValue('');
+    await expect(email).toHaveValue('operador@example.invalid');
+  };
+  for(const [mode,message] of [
+    ['reject','Credenciales incorrectas.'],['network','API inaccesible.'],
+    ['invalid','La respuesta no coincide con el contrato.'],['admin','Se requiere una cuenta de comprador.'],
+    ['no-unit','Credenciales aceptadas. No se completó la sesión local.'],
+  ]){
+    await submit(mode);
+    await expect(auth).toBeVisible();
+    await expect(auth).toContainText(message);
+    await expect(page.locator('#session')).toHaveText('Sesión sin iniciar.');
+    await expect(page.locator('#enable')).toBeDisabled();
+  }
+  expect(await page.evaluate(()=>window.authFixture.revocations)).toBe(2);
+  await submit('timeout');
+  await expect(auth).toHaveText('Iniciando sesión…');
+  await expect(button).toBeDisabled();
+  await page.clock.runFor(25001);
+  await expect(auth).toContainText('agotó el tiempo de espera');
+  await expect(button).toBeEnabled();
+  await submit('inactive');
+  await expect(auth).toHaveText('Sesión iniciada. Configuración del vehículo incompleta.');
+  await expect(page.locator('#session')).toContainText('Comprador ficticio');
+  await expect(page.locator('#enable')).toBeDisabled();
+  await expect(page.locator('#mode')).toHaveText('Modo local');
+  const storage=await page.evaluate(()=>({local:localStorage.length,session:sessionStorage.length,
+    validPayload:window.authFixture.validPayload}));
+  expect(storage).toEqual({local:0,session:0,validPayload:true});
+  await expect(page.locator('body')).not.toContainText(/FICTICIO-1234|RESPUESTA-PRIVADA-DE-PRUEBA|v{43}/);
+  await page.locator('#sign-out').click();
+  await expect(page.locator('#session')).toHaveText('Sesión sin iniciar.');
+  expect(boundary).toEqual([]);
+});
+
+test('salud informa red, timeout, HTTP, JSON, contrato y RDS por separado', async ({page}) => {
+  const boundary=[];
+  await servePlatformFixture(page, boundary);
+  await page.clock.install();
+  await page.addInitScript(()=>{
+    const fixture=window.healthFixture={mode:'network'};
+    window.fetch=async (url,options)=>{
+      const endpoint=new URL(url).pathname;
+      if(endpoint==='/health/database') return fixture.mode==='rds'
+        ? new Response(null,{status:503}) : Response.json({status:'ok',database:'available'});
+      if(endpoint!=='/') throw new Error('Ruta inesperada del doble');
+      switch(fixture.mode){
+        case 'network': throw new TypeError('Fallo simulado');
+        case 'http': return new Response(null,{status:502});
+        case 'unexpected': return Response.json({},{status:201});
+        case 'json': return new Response('{');
+        case 'contract': return Response.json({status:'ok'});
+        case 'timeout': return new Promise((_,reject)=>options.signal
+          .addEventListener('abort',()=>reject(options.signal.reason),{once:true}));
+        default: return Response.json({status:'ok',service:'Doble',environment:'development'});
+      }
+    };
+  });
+  await page.goto(platformOrigin+path);
+  const detail=page.locator('#api-detail');
+  const check=mode=>page.evaluate(value=>{
+    window.healthFixture.mode=value;
+    window.dispatchEvent(new Event('online'));
+  },mode);
+  await expect(detail).toContainText('CORS y otros fallos de red');
+  for(const [mode,message] of [
+    ['http','HTTP 502'],['unexpected','HTTP 201 · Código HTTP inesperado'],
+    ['json','JSON válido'],['contract','no coincide con el contrato'],
+  ]){
+    await check(mode);
+    await expect(detail).toContainText(message);
+    await expect(page.locator('#api-state')).toHaveText('No disponible');
+    await expect(page.locator('#rds-state')).toHaveText('Sin verificar');
+  }
+  await check('timeout');
+  await page.clock.runFor(25001);
+  await expect(detail).toContainText('agotó el tiempo de espera');
+  await check('rds');
+  await expect(page.locator('#api-state')).toHaveText('Disponible');
+  await expect(detail).toHaveText('');
+  await expect(page.locator('#rds-state')).toHaveText('No disponible');
+  await expect(page.locator('#rds-detail')).toContainText('HTTP 503');
+  await check('ok');
+  await expect(page.locator('#rds-state')).toHaveText('Disponible');
+  await expect(page.locator('#rds-detail')).toHaveText('');
+  expect(boundary).toEqual([]);
+});
+
+test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
+  const boundary=[];
+  await servePlatformFixture(page, boundary);
   await page.addInitScript(()=>{
     const fixture={requests:[], sockets:[], revision:'705,921', dispatch:'sin_dispositivo', issued:0};
     window.fixture=fixture;
@@ -432,7 +597,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
     };
     window.fetch=async (url,options)=>{
       const p=new URL(url).pathname;
-      fixture.requests.push({path:p,method:options.method,body:options.body});
+      fixture.requests.push({path:p,method:options.method,body:p.endsWith('/movimientos') ? options.body : undefined});
       if(p==='/')return Response.json({status:'ok',service:'Doble',environment:'development'});
       if(p==='/health/database')return Response.json({status:'ok',database:'available'});
       if(p==='/plataforma/sesion'&&options.method==='POST'){
@@ -461,7 +626,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
       throw new Error('Ruta imprevista: '+p);
     };
   });
-  await page.goto(origin+path);
+  await page.goto(platformOrigin+path);
   await page.locator('#start-camera').click();
   await expect(page.locator('#camera-state')).toHaveText('Disponible');
   const aspect=await page.locator('#video').evaluate(v=>v.videoWidth/v.videoHeight);
@@ -483,6 +648,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
   await page.locator('#sign-in').click();
   await expect(page.locator('#password')).toHaveValue('');
   await expect(page.locator('#wss-state')).toHaveText('Disponible');
+  await expect(page.locator('#auth-status')).toHaveText('Sesión iniciada correctamente.');
   await expect(page.locator('#ws-event')).toContainText('Estado inicial');
   await expect(page.locator('#enable')).toBeDisabled();
   await page.locator('#hardware').check();

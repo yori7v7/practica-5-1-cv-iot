@@ -85,6 +85,32 @@ test('maneja timeout, HTTP no exitoso, 401 y JSON inválido', async () => {
   await assert.rejects(offline.health(),{kind:'network'});
 });
 
+test('salud e inicio tienen margen adicional y el envío, despacho y ticket mantienen 5000 ms', async ({mock}) => {
+  mock.timers.enable({apis:['setTimeout']});
+  const signals = new Map();
+  const api = new ApiClient({base,fetchImpl:(url,options)=>new Promise((_,reject)=>{
+    signals.set(url.pathname,options.signal);
+    options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true});
+  })});
+  const completion=Promise.allSettled([
+    api.health(), api.database(), api.login('demo@example.invalid','FICTICIO'),
+    api.vehicles('FICTICIO'), api.vehicle('FICTICIO',1), api.dispatch('FICTICIO',1),
+    api.ticket('FICTICIO',1), api.sendCommand('FICTICIO',1,catalog().get(8)),
+  ]);
+  mock.timers.tick(4999);
+  assert.ok([...signals.values()].every(signal=>!signal.aborted));
+  mock.timers.tick(1);
+  for (const [path,signal] of signals) {
+    assert.equal(signal.aborted, /\/(despacho|ticket|movimientos)$/.test(path), path);
+  }
+  mock.timers.tick(20000);
+  assert.ok([...signals.values()].every(signal=>signal.aborted));
+  for (const response of await completion) {
+    assert.equal(response.status,'rejected');
+    assert.equal(response.reason.kind,'timeout');
+  }
+});
+
 test('autenticación, diagnóstico y emisión de ticket respetan método, cuerpo y estado', async () => {
   const token = 'x'.repeat(43), ticket = 'y'.repeat(43);
   const api = new ApiClient({base, fetchImpl:async(url,options)=>{

@@ -172,7 +172,6 @@ function renderOperation() {
   const { state, stable, candidate } = lastControl ?? {};
   const running = ['LOCAL','ARMADO','ENVIANDO'].includes(state);
   const confirmedDirection = running && !calibrating && result?.kind === 'direction' && stable === code;
-  const activeStop = running && !calibrating && stable === 0 && (result?.kind === 'stop' || candidate == null);
   ui.text('right-preview', code !== null ? label(code) + ' · postura válida' :
     right?.fist ? 'Puño neutral' : right?.reason ?? '—');
   let status = '—';
@@ -182,12 +181,14 @@ function renderOperation() {
     else if (result.kind === 'lost') status = (stable === 0 ? 'DETENER' : 'Bloqueada') +
       ' · seguimiento incompleto';
     else if (result.evidence === 'compatible') status = 'LUCES · lectura compatible en pausa';
-    else if (activeStop && result.code !== null && result.code !== 0) status = 'DETENER · operación en pausa';
+    else if (stable === 0 && candidate == null && result.code !== null && result.code !== 0) {
+      status = 'DETENER · operación en pausa';
+    }
     else if (result.code !== null) status = label(result.code) +
       (stable === result.code ? ' · confirmado' : ' · candidato sin confirmar');
     else status = 'Bloqueada · ' + (result.kind === 'conflict' ? 'conflicto' : 'gesto ambiguo');
   }
-  ui.renderCompass(code, confirmedDirection, activeStop);
+  ui.renderCompass(code, confirmedDirection, result?.kind === 'stop');
   ui.text('combined-state', status);
   ui.get('enable').disabled = !canArmFromGesture() || !access().operate || !!lastControl?.remote || !!lastControl?.busy;
   return status;
@@ -201,13 +202,16 @@ function refreshUi() {
   ui.text('stable', label(stable));
   ui.service('camera-state', cameraState);
   ui.service('api-state', lab.api);
+  ui.text('api-detail', lab.apiDetail);
   ui.service('rds-state', lab.database);
+  ui.text('rds-detail', lab.databaseDetail);
   ui.service('wss-state', lab.ws);
   const dispatch = lab.dispatch;
   const since = lab.checkedAt == null ? Infinity : Date.now() - lab.checkedAt;
   ui.text('dispatch', since > CONFIG.dispatchFreshMs || !dispatch
     ? 'Despacho sin verificar o desactualizado.' : 'Despacho · ' + dispatch.estado.replaceAll('_', ' ') + '.');
   ui.text('session', lab.session ? 'Comprador · ' + lab.session.nombre : 'Sesión sin iniciar.');
+  ui.text('auth-status', lab.authMessage);
   ui.text('unit', lab.unit ? 'Unidad ' + lab.unit.id_vehiculo + ' · RC-IOT-001 · ' + lab.unit.nombre +
     (lab.unit.modelo ? ' · ' + lab.unit.modelo : '') : 'Unidad autorizada pendiente.');
   ui.get('hardware').disabled = !pageAllowed || !lab.session;
@@ -355,12 +359,11 @@ ui.get('hardware').addEventListener('change', event => {
 });
 ui.get('login').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!pageAllowed) return;
+  if (!pageAllowed || lab.busy || lab.session || !event.currentTarget.reportValidity()) return;
   const password = ui.get('password');
-  const operation = lab.login(ui.get('email').value, password.value);
+  const operation = lab.login(ui.get('email').value.trim(), password.value);
   password.value = '';
-  try { await operation; }
-  catch (error) { ui.log(error.message, true); }
+  await operation;
 });
 ui.get('sign-out').addEventListener('click', async () => {
   try {

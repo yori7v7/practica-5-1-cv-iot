@@ -1,6 +1,14 @@
-import { ApiClient, eligibility, safeDispatch } from './api-client.js';
+import { ApiClient, ApiError, eligibility, safeDispatch } from './api-client.js';
 import { CONFIG, TEST_VEHICLE } from './config.js';
 import { WsClient } from './ws-client.js';
+
+function apiDetail(error) {
+  if (!(error instanceof ApiError)) return 'No se pudo completar la consulta.';
+  if (error.kind === 'network') {
+    return 'API inaccesible. El navegador agrupa CORS y otros fallos de red.';
+  }
+  return error.status === null ? error.message : 'HTTP ' + error.status + ' · ' + error.message;
+}
 
 export class LabSession {
   constructor({ enabled, onChange, onFault, onEvent, onLog }) {
@@ -9,6 +17,7 @@ export class LabSession {
       if (token === this.session?.token) this.clear('La sesión fue revocada o caducó.');
     } });
     this.api = this.database = 'Sin verificar';
+    this.apiDetail = this.databaseDetail = this.authFeedback = '';
     this.ws = 'Desconectado';
     this.checkedAt = null;
   }
@@ -18,30 +27,42 @@ export class LabSession {
     return eligibility({ session: this.session, unit: this.unit, catalog: this.catalog,
       dispatch: this.dispatch, checkedAt: this.checkedAt, now: Date.now(), hardwareOff, camera, calibration,
       api: this.api === 'Disponible', online: navigator.onLine, ws: this.ws === 'Disponible',
-      catalogReady: this.catalogReady && !this.closing });
+      catalogReady: this.catalogReady && !this.closing && !this.busy });
+  }
+
+  get authMessage() {
+    if (this.busy || !this.session) return this.authFeedback;
+    if (!this.unit?.activo || !this.catalogReady || this.ws !== 'Disponible') {
+      return 'Sesión iniciada. Configuración del vehículo incompleta.';
+    }
+    return 'Sesión iniciada correctamente.';
   }
 
   async login(email, password) {
     if (!this.enabled || this.busy || this.session) return;
     this.busy = true;
+    this.authFeedback = 'Iniciando sesión…';
     this.onChange();
+    let session;
     try {
-      const session = await this.apiClient.login(email, password);
+      session = await this.apiClient.login(email, password);
       if (session.rol !== 'usuario') {
+        this.authFeedback = 'Se requiere una cuenta de comprador.';
+        this.onChange();
         await this.apiClient.logout(session.token).catch(() => {});
-        throw new Error('Se requiere una sesión de comprador.');
+        return;
       }
-      this.session = session;
+      this.authFeedback = 'Credenciales aceptadas. Verificando acceso a la unidad 1…';
       this.onChange();
       const vehicles = await this.apiClient.vehicles(session.token);
-      if (this.session !== session) return;
-      if (!vehicles.some(row => row.id_vehiculo === TEST_VEHICLE)) throw new Error('La sesión carece de acceso a la unidad 1.');
-      const unit = await this.apiClient.vehicle(session.token, TEST_VEHICLE);
-      if (this.session !== session) return;
-      this.unit = unit;
+      if (!vehicles.some(row => row.id_vehiculo === TEST_VEHICLE)) {
+        throw new ApiError('access', 'La cuenta carece de acceso a la unidad 1.');
+      }
+      this.unit = await this.apiClient.vehicle(session.token, TEST_VEHICLE);
+      this.session = session;
       await this.refreshDispatch();
       if (this.session !== session) return;
-      if (unit.activo) {
+      if (this.unit.activo) {
         this.socket = new WsClient({
           vehicle: TEST_VEHICLE,
           ticket: () => this.apiClient.ticket(session.token, TEST_VEHICLE),
@@ -58,6 +79,19 @@ export class LabSession {
         });
         this.socket.start();
       }
+    } catch (error) {
+      if (session) {
+        const message = 'Credenciales aceptadas. No se completó la sesión local. ' + apiDetail(error);
+        if (this.session === session) this.clear(message);
+        else {
+          this.authFeedback = message;
+          this.onChange();
+        }
+        await this.apiClient.logout(session.token).catch(() => {});
+      } else {
+        this.authFeedback = error instanceof ApiError && error.kind === 'http' && error.status === 401
+          ? 'Credenciales incorrectas.' : apiDetail(error);
+      }
     } finally {
       this.busy = false;
       this.onChange();
@@ -66,6 +100,7 @@ export class LabSession {
 
   clear(reason) {
     this.session = this.unit = this.catalog = this.dispatch = null;
+    this.authFeedback = reason;
     this.catalogReady = false;
     this.checkedAt = null;
     this.closing = false;
@@ -91,7 +126,9 @@ export class LabSession {
 
   offline() {
     this.api = 'No disponible';
+    this.apiDetail = 'El navegador indica que está sin conexión.';
     this.database = 'Sin verificar';
+    this.databaseDetail = 'Pendiente de comprobar la API.';
     this.onFault('Red desconectada.');
     this.onChange();
   }
@@ -103,16 +140,25 @@ export class LabSession {
       await this.apiClient.health();
       if (!navigator.onLine) return;
       this.api = 'Disponible';
+      this.apiDetail = '';
       this.onChange();
       try {
         await this.apiClient.database();
-        if (navigator.onLine) this.database = 'Disponible';
+        if (navigator.onLine) {
+          this.database = 'Disponible';
+          this.databaseDetail = '';
+        }
       } catch (error) {
+        if (!navigator.onLine) return;
         this.database = error.status === 503 ? 'No disponible' : 'Sin verificar';
+        this.databaseDetail = apiDetail(error);
       }
-    } catch {
+    } catch (error) {
+      if (!navigator.onLine) return;
       this.api = 'No disponible';
+      this.apiDetail = apiDetail(error);
       this.database = 'Sin verificar';
+      this.databaseDetail = 'Pendiente de comprobar la API.';
       this.onFault('API no disponible.');
     } finally {
       this.checkingHealth = false;
