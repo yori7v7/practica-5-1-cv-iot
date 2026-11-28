@@ -53,6 +53,35 @@ El operador confirmó cámara, detección de ambas manos, 21 landmarks por mano 
 
 La corrección se verificó con **63 pruebas Node** y **8 pruebas Playwright**, sin fallos ni omisiones. Las 22 pruebas Node nuevas cubren anatomía, calibración y el filtro de duplicados. La prueba Playwright nueva comprueba el diagnóstico y la previsualización local. La prueba de cámara de Chrome sigue usando video sintético con el detector real. No se ejecutaron ensayos productivos ni pruebas humanas nuevas.
 
+## Segunda corrección direccional y de gestos auxiliares
+
+**Observación del operador.** El seguimiento continuó funcionando. En el segundo ensayo humano se observó inversión izquierda/derecha, dificultades laterales e inferiores, L intermitente y OK ocasionalmente clasificado como palma abierta. V, palma abierta y avance funcionaron. El operador también observó que el centro visual no indicaba DETENER al cerrar ambos puños.
+
+- **Eje horizontal.** Se cargaron los módulos de los commits `e277c26` y `e389d59` directamente con `git show`. Con una fuente sintética sin espejo y una muestra lateral opuesta, ambos aceptaron `axisSign=+1`. Después devolvieron código 4 al indicar derecha física y código 8 al indicar izquierda. El primer cambio había añadido métricas anatómicas, tolerancia de captura y diagnóstico. También había ampliado la ventana lateral de 34° a 38°, pero ambos commits aceptaban las dos referencias horizontales y deducían de ellas el signo. No se determinó qué referencia o qué transformación produjo el video concreto del operador.
+- **Corrección de ejes.** Los landmarks de cámara usan X a la derecha e Y hacia abajo. La vista aplica un reflejo efectivo una vez al video y una vez al Canvas para alinearlos entre sí. La dirección del operador usa X opuesta a la cámara normal cuando la persona está de frente. El ajuste avanzado registra explícitamente si el video de origen viene ya espejado. El paso lateral ahora comprueba la derecha física con ese signo fijo y rechaza la opuesta. Se siguen calibrando etiquetas de mano y corrección angular por separado. [Documentación de Hand Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Web)
+- **Laterales e inferiores.** En coordenadas sintéticas se reprodujo una dirección con proyección y sector suficientes que se descartaba porque un anular plegado con flexión moderada resultaba ambiguo. La postura direccional admite únicamente evidencia adicional de repliegue compacto en los dedos inactivos. Sus límites son ángulo mínimo ≤135°, cuerda/cadena ≤0.85, alcance sobre el eje de la palma ≤0.18 y distancia al centro de la palma ≤0.92. Un dedo adicional extendido sigue invalidando la orden. El índice conserva las guardas de proyección de 0.24 palmas y del 42 %, el sector en los 360° y la histéresis de 5°. No se reprodujo un error especial de signo vertical. El encuadre, la oclusión y la forma del puño del operador siguen como posibles factores.
+- **CLAXON y palma abierta.** Con las puntas 4 y 8 juntas y las articulaciones parcialmente extendidas, `e389d59` podía descartar OK por su regla de curvatura individual y clasificar 64. La nueva pinza combina distancia, curva total, convergencia distal y extensión suficiente de los otros tres dedos. Con evidencia dudosa de contacto o superposición, el motor deja el resultado ambiguo. La palma abierta exige puntas separadas. Se conservan el reconocimiento local del 64 y su prohibición remota.
+- **LUCES.** Se reprodujo la alternancia al oscilar cerca del límite de 38°. El motor conserva momentáneamente una L próxima a la correcta cuando hubo una lectura estricta reciente. La retención expira al perder el gesto real, la otra mano o el arbitraje. Sigue habiendo una sola activación hasta el neutral y los temporizadores de 250/200 ms se conservan.
+- **DETENER visible.** El centro anteriormente era un signo fijo y las celdas activas sólo seguían la dirección de la mano derecha. Ahora ambos puños muestran DETENER como candidato, estable y solicitado en local, e iluminan el centro desde el cuadro válido inicial. La indicación del centro desaparece al liberar ambos puños.
+
+| Regla | En `e389d59` | Segunda corrección |
+| --- | --- | --- |
+| Referencia derecha | Admitía la muestra hacia cualquiera de los dos lados | Valida 90° ±38° en ejes del operador. Conserva 350 ms, cuatro muestras y pausa máxima de 220 ms. |
+| Pinza OK | Distancia ≤0.22 palmas. Ángulo individual ≤150° y cuerda/cadena ≤0.95 para cada dedo en pinza | Conserva ≤0.22 en 3D y exige ≤0.25 proyectada, convergencia distal ≥32° y curvatura total ≥44°, con al menos 18° en cada dedo. Los otros tres dedos pueden conservar flexión moderada si alcanzan 124°, cuerda/cadena ≥0.87 y alcance ≥0.33 palmas. |
+| Palma abierta | Cinco dedos extendidos y apertura de al menos 24° | Conserva esos requisitos y añade separación de puntas ≥0.30 palmas en 3D y ≥0.26 proyectada. |
+| Retención de L | Exigía en cada cuadro los umbrales de entrada | Mantiene entrada en 38–142°. Hasta 90 ms desde una lectura estricta permite 34–146° y pequeñas variaciones de pulgar o índice, con los tres dedos restantes cerrados. |
+
+**Captura del operador.** En local, abre **Diagnóstico de gestos** y pulsa **Capturar gesto**. Coloca ambas manos durante la cuenta de tres segundos y mantén el gesto en los dos siguientes. Pulsa **Copiar captura**. El reporte resume candidatos y su distribución, el gesto estable, estados de los dedos, rangos y rechazos. El panel en vivo muestra por separado vectores y ángulos, espejo, referencia de calibración y condiciones de OK, L y palma abierta. El resumen es texto en memoria, sin imágenes, video, persistencia ni tráfico de diagnóstico.
+
+| Prueba | Resultado observado | Evidencia |
+| --- | --- | --- |
+| Referencia lateral, doble orientación y ocho sectores con muñeca completa | Regresiones aprobadas con ejes explícitos, escala, postura compacta, aspecto y pulgar variable. | [Node](../tests/gesture-second.test.js) |
+| OK, separación de palma abierta, auxiliares y L | Aprobados contacto moderado, exclusión de 64 con evidencia de pinza, proyección ambigua, conservación de V y límite de L. | [Node](../tests/gesture-second.test.js) |
+| Centro DETENER, Canvas, espejo y captura 3 + 2 | El centro indica el código 0. El Canvas cambia de lado con el video y mantiene la orden física. El reporte excluye el período de preparación. La L con fluctuaciones se emite una sola vez. | [Chrome aislado](../tests/browser.spec.js) |
+| Validación con manos humanas y AWS | Pendientes después de la corrección. | Reporte del operador y captura diagnóstica al repetir la prueba |
+
+Resultado de la segunda corrección: **78 pruebas Node** y **10 pruebas Playwright**, sin fallos ni omisiones. Se mantuvieron las 63 pruebas Node y las 8 Playwright anteriores, con la adaptación del caso de origen espejado para usar el ajuste explícito. Se añadieron 15 casos Node y 2 de navegador. Playwright usó el puerto 4174 para dejar disponible el servidor de trabajo del operador en 4173.
+
 ## Procedimientos académicos A–E
 
 ### A · Ambas manos y encuadre

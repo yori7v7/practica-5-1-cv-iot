@@ -1,4 +1,4 @@
-import { COMMANDS, DIRECTIONS } from './config.js';
+import { COMMANDS, CONFIG, DIRECTIONS } from './config.js';
 
 const fingerNames = ['Pulgar', 'Índice', 'Medio', 'Anular', 'Meñique'];
 const postures = { ext: 'Extendido', flex: 'Flexionado', '?': 'Ambiguo' };
@@ -11,6 +11,8 @@ const commandOnSide = (code, side) => code === 0 ||
   (side === 'Right' ? DIRECTIONS.some(([direction]) => direction === code) : [16,32,64,128].includes(code));
 const commandLabel = code => COMMANDS[code] ?? '—';
 const fixed = (value, places = 2, unit = '') => Number.isFinite(value) ? value.toFixed(places) + unit : '—';
+const vector = values => values ? '(' + values.map(value => fixed(value)).join(', ') + ')' : '—';
+const checked = value => value === true ? 'Sí' : value === false ? 'No' : '—';
 
 function handRows(analysis, side, control) {
   const hand = analysis?.bySide?.[side];
@@ -36,13 +38,29 @@ function handRows(analysis, side, control) {
   ];
   if (side === 'Right') {
     const index = DIRECTIONS.findIndex(([code]) => code === actual);
-    rows.push(['Ángulo del índice', fixed(analysis?.degrees, 1, '°')],
+    rows.push(['Vector original (palmas)', vector(hand?.rawIndex)],
+      ['Vector del operador (palmas)', vector(hand?.operatorIndex)],
+      ['Ángulo original', fixed(hand?.rawAngle, 1, '°')],
+      ['Ángulo corregido', fixed(analysis?.degrees, 1, '°')],
       ['Sector direccional', index >= 0 ? DIRECTIONS[index][1] + ' · ' + index * 45 + '°' : '—'],
       ['Longitud proyectada / palma', fixed(hand?.projected)]);
   } else {
+    const ok = hand?.ok;
+    const lights = hand?.lights;
     rows.push(['Separación pulgar–índice', fixed(hand?.lSpread, 1, '°')],
       ['Separación índice–medio', fixed(hand?.vSpread, 1, '°')],
-      ['Distancia pulgar–índice / palma', fixed(hand?.pinch)]);
+      ['Distancia pulgar–índice / palma', fixed(hand?.pinch)],
+      ['Distancia proyectada / palma', fixed(hand?.pinchImage)],
+      ['OK · Cercanía 3D', checked(ok?.proximity3D)],
+      ['OK · Cercanía en pantalla', checked(ok?.proximity2D)],
+      ['OK · Curvatura', checked(ok?.curve)],
+      ['OK · Convergencia', checked(ok?.convergence)],
+      ['OK · Medio, anular y meñique', ok?.outer.map(checked).join(' / ') ?? '—'],
+      ['L · Pulgar / índice extendidos', lights ? [lights.thumb, lights.index].map(checked).join(' / ') : '—'],
+      ['L · Medio, anular y meñique cerrados', lights?.folded.map(checked).join(' / ') ?? '—'],
+      ['L · Separación angular', checked(lights?.separation)],
+      ['L · Retención breve activa', checked(hand ? !!hand.lightsRetained : undefined)],
+      ['Palma abierta · Resultado', hand?.openReason ?? '—']);
   }
   return rows;
 }
@@ -53,6 +71,77 @@ function summarizeCalibration(calibration) {
   return 'Calibración · Paso ' + (calibration.step + 1) + ' de ' + calibration.total +
     ' · ' + calibration.validSamples + ' muestras válidas · ' + Math.floor(calibration.progress * 100) +
     ' %. ' + calibration.message;
+}
+
+function summarizeCoordinates(context) {
+  const { mirror = true, sourceMirrored = false, calibration } = context ?? {};
+  const sign = calibration?.axisSign ?? (sourceMirrored ? 1 : -1);
+  const refs = calibration?.references;
+  return 'Vista espejo = ' + checked(mirror) + ' · Origen espejado = ' + checked(sourceMirrored) +
+    ' · Signo X del operador = ' + sign + ' · Corrección angular = ' + fixed(calibration?.angleOffset, 1, '°') +
+    ' · Referencia arriba/derecha (cámara) = ' + fixed(refs?.rawUp, 1, '°') + ' / ' +
+    fixed(refs?.rawRight, 1, '°');
+}
+
+const totals = values => {
+  const counts = new Map();
+  for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1]);
+};
+const distribution = data => data.map(([name, count]) => name + ' (' + count + ')').join(', ') || '—';
+const range = (samples, key, digits = 2, unit = '') => {
+  const values = samples.map(sample => sample[key]).filter(Number.isFinite);
+  return values.length ? fixed(Math.min(...values), digits, unit) + ' a ' + fixed(Math.max(...values), digits, unit) : '—';
+};
+
+function circularRange(samples, key) {
+  const values = samples.map(sample => sample[key]).filter(Number.isFinite).sort((a, b) => a - b);
+  if (values.length < 2) return range(samples, key, 1, '°');
+  let longest = -1, end = 0;
+  for (let i = 0; i < values.length; i++) {
+    const gap = i === values.length - 1 ? values[0] + 360 - values[i] : values[i + 1] - values[i];
+    if (gap > longest) { longest = gap; end = i; }
+  }
+  const start = (end + 1) % values.length;
+  return fixed(values[start], 1, '°') + ' a ' + fixed(values[end], 1, '°') + (start > end ? ' pasando por 0°' : '');
+}
+
+function measurement(analysis, control) {
+  const { Right: right, Left: left } = analysis.bySide;
+  const names = { ambiguous: 'AMBIGUO', lost: 'SIN SEGUIMIENTO COMPLETO', conflict: 'CONFLICTO' };
+  return {
+    candidate: analysis.code === null ? names[analysis.kind] : commandLabel(analysis.code),
+    stable: control?.stable == null ? null : commandLabel(control.stable),
+    left: left?.posture.map((state, i) => postures[state] + (i === 0 ? thumbDetails[left.thumbState] ?? '' : '')),
+    right: right?.posture.map((state, i) => postures[state] + (i === 0 ? thumbDetails[right.thumbState] ?? '' : '')),
+    rawAngle: right?.rawAngle, degrees: analysis.degrees, projected: right?.projected,
+    pinch: left?.pinch, pinchImage: left?.pinchImage, lSpread: left?.lSpread, vSpread: left?.vSpread,
+    rejections: [...new Set([analysis.reason, left?.reason, right?.reason].filter(text => text && text !== 'Puño neutral.'))],
+  };
+}
+
+function captureReport(samples, context) {
+  const candidates = totals(samples.map(sample => sample.candidate));
+  const fingerSummary = key => fingerNames.map((name, i) =>
+    name + ' = ' + distribution(totals(samples.map(sample => sample[key]?.[i])))).join('\n');
+  return [
+    'IoT Vision Control · Captura local de gesto',
+    summarizeCoordinates(context),
+    'Muestras = ' + samples.length,
+    'Candidato predominante = ' + (candidates[0]?.[0] ?? '—'),
+    'Distribución de candidatos = ' + distribution(candidates),
+    'Gesto estable = ' + (samples.at(-1)?.stable ?? '—'),
+    'Izquierda\n' + fingerSummary('left'),
+    'Derecha\n' + fingerSummary('right'),
+    'Ángulo original = ' + circularRange(samples, 'rawAngle'),
+    'Ángulo corregido = ' + circularRange(samples, 'degrees'),
+    'Proyección / palma = ' + range(samples, 'projected'),
+    'Pinza 3D / palma = ' + range(samples, 'pinch'),
+    'Pinza proyectada / palma = ' + range(samples, 'pinchImage'),
+    'Separación pulgar–índice = ' + range(samples, 'lSpread', 1, '°'),
+    'Separación índice–medio = ' + range(samples, 'vSpread', 1, '°'),
+    'Motivos de rechazo = ' + distribution(totals(samples.flatMap(sample => sample.rejections)).slice(0, 5)),
+  ].join('\n\n');
 }
 
 export class Diagnostics {
@@ -75,16 +164,27 @@ export class Diagnostics {
     ui.get('diagnostics').addEventListener('toggle', () => {
       if (ui.get('diagnostics').open) this.render();
       else {
+        this.cancelCapture();
         ui.get('diag-copy-fallback').hidden = true;
         ui.get('diag-copy-fallback').value = '';
         ui.text('diag-copy-status', '');
       }
     });
     ui.get('copy-diagnostic').addEventListener('click', () => void this.copy());
+    ui.get('copy-capture').addEventListener('click', () => void this.copy(this.report));
+    ui.get('capture-diagnostic').addEventListener('click', () => {
+      if (this.capture) this.cancelCapture();
+      else this.startCapture();
+    });
   }
 
-  update(analysis, control, calibration, now, force = false) {
-    this.latest = { analysis, control, calibration };
+  update(analysis, control, calibration, now, force = false, context = null) {
+    this.latest = { analysis, control, calibration, context };
+    if (this.capture && analysis && !force) {
+      const { start, end, samples } = this.capture;
+      const at = performance.now();
+      if (at >= start && at < end && samples.length < 120) samples.push(measurement(analysis, control));
+    }
     if (!this.ui.get('diagnostics').open) return;
     if (!force && now - this.lastRender < 150) return;
     this.lastRender = now;
@@ -92,17 +192,20 @@ export class Diagnostics {
   }
 
   snapshot() {
-    const { analysis, control, calibration } = this.latest ?? {};
-    const summary = analysis?.reason || 'Inicia la cámara para ver el diagnóstico.';
+    const { analysis, control, calibration, context } = this.latest ?? {};
+    const summary = analysis?.reason ?? (analysis?.code != null ? 'Candidato · ' + commandLabel(analysis.code) :
+      'Inicia la cámara para ver el diagnóstico.');
     const left = handRows(analysis, 'Left', control);
     const right = handRows(analysis, 'Right', control);
-    return { summary, left, right, calibration: summarizeCalibration(calibration) };
+    return { summary, left, right, calibration: summarizeCalibration(calibration),
+      coordinates: summarizeCoordinates(context) };
   }
 
   render() {
-    const { summary, left, right, calibration } = this.snapshot();
+    const { summary, left, right, calibration, coordinates } = this.snapshot();
     this.ui.text('diag-summary', summary);
     this.ui.text('diag-calibration', calibration);
+    this.ui.text('diag-coordinates', coordinates);
     for (const [side, rows] of [['Left', left], ['Right', right]]) {
       rows.forEach(([, text], i) => {
         const field = this.fields[side][i];
@@ -111,11 +214,54 @@ export class Diagnostics {
     }
   }
 
-  async copy() {
-    const { summary, left, right, calibration } = this.snapshot();
+  allowCapture(ready) {
+    this.captureAllowed = ready;
+    this.ui.get('capture-diagnostic').disabled = !ready;
+    if (!ready) this.cancelCapture();
+  }
+
+  startCapture() {
+    if (!this.captureAllowed) return;
+    this.report = null;
+    this.ui.get('copy-capture').hidden = true;
+    this.ui.get('diag-copy-fallback').hidden = true;
+    this.ui.get('diag-copy-fallback').value = '';
+    this.ui.text('diag-copy-status', '');
+    const start = performance.now() + CONFIG.diagnosticDelayMs;
+    this.capture = { start, end: start + CONFIG.diagnosticWindowMs, samples: [], context: this.latest?.context };
+    this.ui.text('capture-diagnostic', 'Cancelar captura');
+    this.captureTimer = setInterval(() => this.captureTick(), 100);
+    this.captureTick();
+  }
+
+  captureTick() {
+    if (!this.capture) return;
+    const { start, end, samples, context } = this.capture;
+    const now = performance.now();
+    if (now >= end) {
+      this.report = captureReport(samples, context);
+      this.ui.get('copy-capture').hidden = false;
+      this.cancelCapture(samples.length + ' muestras. Usa Copiar captura.');
+      return;
+    }
+    this.ui.text('diag-capture-status', now < start ?
+      'Coloca ambas manos · ' + Math.ceil((start - now) / 1000) + ' s' :
+      'Mantén el gesto · ' + Math.ceil((end - now) / 1000) + ' s');
+  }
+
+  cancelCapture(message = 'Captura cancelada.') {
+    if (!this.capture) return;
+    clearInterval(this.captureTimer);
+    this.capture = null;
+    this.ui.text('capture-diagnostic', 'Capturar gesto');
+    this.ui.text('diag-capture-status', message);
+  }
+
+  async copy(capturedReport) {
+    const { summary, left, right, calibration, coordinates } = this.snapshot();
     // El reporte contiene sólo indicadores geométricos y mensajes de la interfaz.
     const describe = rows => rows.map(([name, value]) => name + ' = ' + value).join('\n');
-    const report = ['IoT Vision Control · Diagnóstico de gestos', summary, calibration,
+    const report = capturedReport ?? ['IoT Vision Control · Diagnóstico de gestos', summary, calibration, coordinates,
       'Mano izquierda', describe(left), 'Mano derecha', describe(right)].join('\n\n');
     const fallback = this.ui.get('diag-copy-fallback');
     try {

@@ -143,12 +143,94 @@ test('diagnóstico local plegado, captura guiada, previsualización y copia priv
   await expect(page.locator('#diag-copy-fallback')).toHaveValue(report);
   await feed([right,left], [2650]);
   await expect(page.locator('#diag-left')).toContainText('0 ms · DETENER inmediato');
+  await expect(page.locator('#candidate')).toHaveText('DETENER');
+  await expect(page.locator('#stable')).toHaveText('DETENER');
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
+  await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
+  await expect(page.locator('#compass span[data-active]')).toHaveCount(1);
+  await feed([across,left], [2700]);
+  await expect(page.locator('#compass-stop')).not.toHaveAttribute('data-active','');
   await page.locator('#calibrate').click();
   await expect(page.locator('#calibration-hint')).toContainText('1 de 4');
   await expect(page.locator('#calibration-progress')).toHaveJSProperty('value', 0);
   await page.locator('#close-camera').click();
   await expect(page.locator('#diag-summary')).toContainText('Inicia la cámara');
   expect(transferred).toEqual([]);
+});
+
+test('el espejo visual alinea video y Canvas y conserva el sentido físico', async ({page}) => {
+  await page.route('**/js/hand-tracker.js', route => route.fulfill({contentType:'text/javascript',body:trackerDouble}));
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth/v.videoHeight);
+  const left = hand('Left', FIST, { aspect });
+  const right = hand('Right', INDEX, { aspect, direction:270 });
+  await page.evaluate(({left,right,aspect}) => {
+    window.pushHands([left,right],aspect,0);
+    window.pushHands([left,right],aspect,250);
+  }, {left,right,aspect});
+  await expect(page.locator('#stable')).toHaveText('IZQUIERDA');
+  const dot = (flip) => page.evaluate(({ point, flip }) => {
+    const canvas = document.getElementById('canvas'), video = document.getElementById('video');
+    const scale = Math.min(canvas.clientWidth/video.videoWidth,canvas.clientHeight/video.videoHeight);
+    const w = video.videoWidth*scale, h = video.videoHeight*scale;
+    const x = (canvas.clientWidth-w)/2 + w*(flip?1-point.x:point.x);
+    const y = (canvas.clientHeight-h)/2 + h*point.y;
+    return canvas.getContext('2d').getImageData(Math.round(x*devicePixelRatio),Math.round(y*devicePixelRatio),1,1).data[3];
+  }, {point:right.landmarks[0],flip});
+  expect(await dot(true)).toBeGreaterThan(0);
+  await page.locator('#mirror').uncheck();
+  await expect(page.locator('#viewport')).not.toHaveClass(/mirrored/);
+  expect(await dot(false)).toBeGreaterThan(0);
+  await expect(page.locator('#stable')).toHaveText('IZQUIERDA');
+});
+
+test('L sostenida con ruido se emite una vez y la captura local distingue espera y muestreo', async ({page}) => {
+  const outside = [];
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== 'localhost') { outside.push(url.href); return route.abort(); }
+    return url.pathname.endsWith('/js/hand-tracker.js')
+      ? route.fulfill({contentType:'text/javascript',body:trackerDouble}) : route.continue();
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.clipboard,'writeText',{value:async text => { window.copiedGesture=text; }});
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  await page.locator('#diagnostics summary').click();
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth/v.videoHeight);
+  const right = naturalHand('Right',FIST,{aspect});
+  const l = naturalHand('Left','EEFFF',{aspect,bearings:{0:-20}});
+  const near = naturalHand('Left','EEFFF',{aspect,bearings:{0:-25}});
+  const feed = values => page.evaluate(({values,right,aspect}) =>
+    values.forEach(([left,t])=>window.pushHands([left,right],aspect,t)),{values,right,aspect});
+  await page.clock.install();
+  await page.locator('#capture-diagnostic').click();
+  await expect(page.locator('#diag-capture-status')).toContainText('Coloca ambas manos');
+  await feed([[hand('Left',FIST,{aspect}),0]]);
+  await page.clock.runFor(3050);
+  await expect(page.locator('#diag-capture-status')).toContainText('Mantén el gesto');
+  await feed([[l,100],[near,150],[l,200],[near,250],[l,300],[near,350],[l,380],[near,430]]);
+  await expect(page.locator('#stable')).toHaveText('LUCES');
+  await expect(page.locator('#events li').filter({hasText:'LUCES · Reconocido'})).toHaveCount(1);
+  await feed([[near,490]]);
+  await expect(page.locator('#candidate')).toHaveText('Indefinido');
+  await feed([[l,510],[near,560],[l,620],[l,780]]);
+  await expect(page.locator('#events li').filter({hasText:'LUCES · Reconocido'})).toHaveCount(1);
+  await page.clock.runFor(2000);
+  await expect(page.locator('#diag-capture-status')).toContainText('muestras. Usa Copiar captura.');
+  await page.locator('#copy-capture').click();
+  const report = await page.evaluate(() => window.copiedGesture);
+  expect(report).toContain('Candidato predominante = LUCES');
+  expect(report).toContain('Distribución de candidatos = LUCES (');
+  expect(report).toContain('Gesto estable = LUCES');
+  expect(report).toContain('Motivos de rechazo');
+  expect(report).not.toContain('DETENER (');
+  expect(report).not.toMatch(/Bearer|Authorization|landmarks|https:\/\//i);
+  expect(outside).toEqual([]);
 });
 
 test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {

@@ -9,6 +9,7 @@ const minus = (a, b) => a.map((v, i) => v - b[i]);
 const norm = v => Math.hypot(...v);
 const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 const wrap = value => (value % 360 + 360) % 360;
+const directionOf = ([x, y]) => wrap(Math.atan2(x, -y) * 180 / Math.PI);
 const GEOMETRY_REASONS = {
   landmarks: 'Landmarks incompletos o inválidos.',
   'out-of-frame': 'Mano fuera del encuadre.',
@@ -39,7 +40,7 @@ function finger(points, [a, b, c, d], palm, palmAxis, palmCenter) {
   const path = norm(ab) + norm(bc) + norm(cd);
   if (!joints.every(Number.isFinite) || path < palm * (a === 1 ? 0.14 : 0.20)) return null;
   const length = norm(span);
-  return { joints, span, ratio: length / path, palmReach: dot(span, palmAxis) / palm,
+  return { joints, span, distal: cd, ratio: length / path, palmReach: dot(span, palmAxis) / palm,
     baseAngle: angle(ab, palmAxis), tipToBase: length / palm, tipToPalm: norm(minus(points[d], palmCenter)) / palm };
 }
 
@@ -54,21 +55,15 @@ function longFingerState({ joints, ratio, palmReach, baseAngle, tipToPalm }, con
   return '?';
 }
 
-function classifyThumb(points, palm, radialUnit, thumb, index, longStates, pinch, config) {
-  const rules = config.thumb;
-  const radialReach = dot(minus(points[4], points[5]), radialUnit) / palm;
-  const curls = fingerInfo => Math.min(...fingerInfo.joints) <= config.pinchAngle && fingerInfo.ratio <= config.pinchRatio;
-  if (pinch <= config.pinch && curls(thumb) && curls(index) && longStates.slice(1).every(state => state === 'ext')) {
-    return 'pinch';
-  }
+function classifyThumb(points, palm, radialUnit, thumb, indexState, pinch, radialReach, rules) {
   const gap = norm(minus(points[4], points[5])) / palm;
-  if (longStates[0] === 'flex' && radialReach <= rules.besideReach && gap <= rules.besideBase &&
+  if (indexState === 'flex' && radialReach <= rules.besideReach && gap <= rules.besideBase &&
       pinch <= rules.besideIndex && thumb.tipToBase <= rules.besideSpan) return 'across';
   if (radialReach >= rules.outwardReach && Math.min(...thumb.joints) >= rules.extensionAngle &&
       thumb.ratio >= rules.extensionRatio) return 'extended';
 
   // La punta puede quedar sobre los nudillos aunque la articulación distal esté casi recta.
-  const nearby = [5, 6, 9, 10].concat(longStates[0] === 'flex' ? [7, 8] : []);
+  const nearby = [5, 6, 9, 10].concat(indexState === 'flex' ? [7, 8] : []);
   const nearFingers = Math.min(...nearby.map(point => norm(minus(points[4], points[point])))) / palm;
   const longAndStraight = Math.min(...thumb.joints) >= 152 && thumb.ratio >= 0.92 && thumb.tipToBase > 0.72;
   const foldsAcrossPalm = dot(thumb.span, radialUnit) / palm <= -0.13;
@@ -79,6 +74,31 @@ function classifyThumb(points, palm, radialUnit, thumb, index, longStates, pinch
   return 'ambiguous';
 }
 
+const minJoint = fingerInfo => Math.min(...fingerInfo.joints);
+const bend = fingerInfo => 360 - fingerInfo.joints[0] - fingerInfo.joints[1];
+function pinchConditions(fingers, longStates, pinch, pinchImage, config) {
+  const [thumb, index, ...others] = fingers;
+  const converges = angle(thumb.distal, index.distal) >= 32;
+  return {
+    proximity3D: pinch <= config.pinch,
+    proximity2D: pinchImage <= config.pinchImage,
+    curve: bend(thumb) >= 18 && bend(index) >= 18 && bend(thumb) + bend(index) >= 44,
+    convergence: converges,
+    outer: others.map((fingerInfo, i) => longStates[i + 1] === 'ext' ||
+      (longStates[i + 1] === '?' && minJoint(fingerInfo) >= 124 && fingerInfo.ratio >= 0.87 &&
+        fingerInfo.palmReach >= 0.33)),
+  };
+}
+
+function isPinch(checks) {
+  return checks.proximity3D && checks.proximity2D && checks.curve && checks.convergence &&
+    checks.outer.every(Boolean);
+}
+
+export const cameraAxisSign = (sourceMirrored = false) => sourceMirrored ? 1 : -1;
+// El espejo de pantalla nunca se usa como referencia de la dirección del operador.
+export const displayFlipsCamera = (mirror, sourceMirrored = false) => Boolean(mirror) !== sourceMirrored;
+
 export function inspectHandGeometry(hand, aspect, config = CONFIG, axisSign = -1) {
   if (!complete(hand?.landmarks) || !Number.isFinite(aspect) || aspect <= 0) {
     return { info: null, reason: 'landmarks' };
@@ -86,7 +106,7 @@ export function inspectHandGeometry(hand, aspect, config = CONFIG, axisSign = -1
   const { x: wristX, y: wristY } = hand.landmarks[0];
   const cropped = hand.landmarks.some(({ x, y }) => x < -0.15 || x > 1.15 || y < -0.15 || y > 1.15);
   if (wristX < 0 || wristX > 1 || wristY < 0 || wristY > 1 || cropped) return { info: null, reason: 'out-of-frame' };
-  const image = hand.landmarks.map(({ x, y, z }) => [axisSign * x * aspect, y, z * aspect]);
+  const image = hand.landmarks.map(({ x, y, z }) => [x * aspect, y, z * aspect]);
   const hasWorld = complete(hand.world);
   const points = hasWorld ? hand.world.map(({ x, y, z }) => [x, y, z]) : image;
   const palmVector = minus(points[9], points[0]);
@@ -107,22 +127,30 @@ export function inspectHandGeometry(hand, aspect, config = CONFIG, axisSign = -1
 
   const longStates = fingers.slice(1).map(info => longFingerState(info, config));
   const pinch = norm(minus(points[4], points[8])) / palm;
-  const thumbState = classifyThumb(points, palm, radial.map(value => value / radialLength),
-    fingers[0], fingers[1], longStates, pinch, config);
+  const pinchImage = Math.hypot(...minus(image[4], image[8]).slice(0, 2)) / imagePalm;
+  const radialUnit = radial.map(value => value / radialLength);
+  const thumbReach = dot(minus(points[4], points[5]), radialUnit) / palm;
+  const ok = pinchConditions(fingers, longStates, pinch, pinchImage, config);
+  const thumbState = isPinch(ok) ? 'pinch' : classifyThumb(points, palm, radialUnit,
+    fingers[0], longStates[0], pinch, thumbReach, config.thumb);
   const thumbPosture = thumbState === 'extended' ? 'ext' : thumbState === 'ambiguous' ? '?' : 'flex';
   const posture = [thumbPosture, ...longStates];
   const indexPath = [minus(image[6], image[5]), minus(image[7], image[6]), minus(image[8], image[7])];
-  const index = indexPath.reduce((sum, segment) => sum.map((v, i) => v + segment[i]), [0,0,0]);
-  const [x, y] = index;
+  const rawIndex = indexPath.reduce((sum, segment) => sum.map((v, i) => v + segment[i]), [0,0,0]);
+  const [x, y, z] = rawIndex;
+  const operatorIndex = [x * axisSign, y, z];
   const projected = Math.hypot(x, y);
-  const direction = projected / imagePalm >= config.projection && projected / norm(index) >= config.projectionFraction
-    ? wrap(Math.atan2(x, -y) * 180 / Math.PI) : null;
+  const direction = projected / imagePalm >= config.projection && projected / norm(rawIndex) >= config.projectionFraction
+    ? directionOf(operatorIndex) : null;
   const info = {
     palm, imagePalm, palmVector, posture, direction, projected: projected / imagePalm,
+    rawIndex: rawIndex.map(value => value / imagePalm),
+    operatorIndex: operatorIndex.map(value => value / imagePalm),
+    rawAngle: projected >= 0.0001 ? directionOf(rawIndex) : null,
     geometrySource: hasWorld ? 'world' : 'image', thumbState,
     fingers: fingers.map((fingerInfo, i) => ({ ...fingerInfo, state: posture[i] })),
     joints: fingers.map(item => item.joints),
-    pinch,
+    pinch, pinchImage, ok, thumbReach,
     lSpread: angle(fingers[0].span, fingers[1].span),
     vSpread: angle(fingers[1].span, fingers[2].span),
   };
@@ -141,16 +169,39 @@ export function sector(degrees, previous = null, extra = CONFIG.hysteresis) {
 
 const pose = info => info.posture.map(value => value === 'ext' ? 'E' : value === 'flex' ? 'F' : '?').join('');
 const within = (value, [low, high]) => value >= low && value <= high;
-function leftGesture(info, config) {
+function lightsConditions(info, config, retain) {
+  const [thumb, index] = info.fingers;
+  return {
+    thumb: thumb.state === 'ext' || (retain && thumb.state === '?' && info.thumbReach >= 0.10 &&
+      minJoint(thumb) >= 117 && thumb.ratio >= 0.78),
+    index: index.state === 'ext' || (retain && index.state === '?' &&
+      minJoint(index) >= 130 && index.ratio >= 0.84),
+    folded: info.posture.slice(2).map(state => state === 'flex'),
+    separation: within(info.lSpread, retain ? config.lightsSpreadHold : config.lSpread),
+  };
+}
+
+const isLight = checks => checks.thumb && checks.index && checks.folded.every(Boolean) && checks.separation;
+function leftGesture(info, config, retainLights) {
+  const lights = lightsConditions(info, config, false);
+  const continued = retainLights ? lightsConditions(info, config, true) : null;
+  const separated = info.pinch >= config.openTipGap && info.pinchImage >= config.openImageGap;
+  const openReason = info.thumbState === 'pinch' ? 'Las puntas forman OK.' :
+    !separated ? 'Pulgar e índice cercanos o solapados. Se requiere separación para palma abierta.' :
+    !info.posture.every(state => state === 'ext') ? 'La palma abierta requiere cinco dedos extendidos.' :
+    info.lSpread < config.openSpread ? 'Abre lateralmente el pulgar para definir la palma abierta.' :
+      'Cinco dedos extendidos y puntas separadas. Palma abierta aceptada.';
+  Object.assign(info, { lights, continuedLights: continued, openReason });
   if (info.thumbState === 'pinch') return { candidate: 128, reason: null };
+  if (isLight(lights)) return { candidate: 16, reason: null };
+  if (continued && isLight(continued)) return { candidate: 16, reason: null, lightsRetained: true };
   switch (pose(info)) {
-    case 'EEFFF': return within(info.lSpread, config.lSpread) ? { candidate: 16, reason: null } :
-      { candidate: null, reason: 'Forma una L abriendo el ángulo entre pulgar e índice.' };
+    case 'EEFFF': return { candidate: null, reason: 'Forma una L abriendo el ángulo entre pulgar e índice.' };
     case 'FEEFF': return within(info.vSpread, config.vSpread) ? { candidate: 32, reason: null } :
       { candidate: null, reason: 'Separa índice y medio para marcar la V.' };
     case 'FFEEE': return { candidate: null, reason: 'Forma un aro y junta las puntas de pulgar e índice para OK.' };
-    case 'EEEEE': return info.lSpread >= config.openSpread ? { candidate: 64, reason: null } :
-      { candidate: null, reason: 'Abre el pulgar para definir la palma abierta.' };
+    case 'EEEEE': return separated && info.lSpread >= config.openSpread ? { candidate: 64, reason: null } :
+      { candidate: null, reason: openReason };
     default: return { candidate: null, reason: info.fist ? 'Puño neutral.' :
       info.posture.includes('?') ? 'Uno o más dedos de la mano izquierda están en una postura intermedia.' :
         'La combinación de dedos de la mano izquierda no coincide con L, V, OK ni palma abierta.' };
@@ -160,12 +211,18 @@ function leftGesture(info, config) {
 function rightGesture(info, degrees, previous, config) {
   if (info.fist) return { candidate: null, reason: 'Puño neutral.' };
   if (info.posture[1] !== 'ext') return { candidate: null, reason: 'Extiende claramente el índice.' };
-  if (pose(info) !== 'FEFFF') return { candidate: null, reason: 'Recoge el pulgar y los otros tres dedos.' };
+  const compact = fingerInfo => fingerInfo.state === 'flex' || (fingerInfo.state === '?' &&
+    minJoint(fingerInfo) <= 135 && fingerInfo.ratio <= 0.85 &&
+    fingerInfo.palmReach <= 0.18 && fingerInfo.tipToPalm <= 0.92);
+  if (info.posture[0] !== 'flex' || !info.fingers.slice(2).every(compact)) {
+    return { candidate: null, reason: 'Recoge el pulgar y los otros tres dedos.' };
+  }
   return degrees === null ? { candidate: null, reason: 'Orienta el índice hacia el plano de la imagen.' } :
     { candidate: sector(degrees, previous, config.hysteresis), reason: null };
 }
 
-export function analyzeHands(hands, { aspect = 1, calibration = null, previous = null, config = CONFIG } = {}) {
+export function analyzeHands(hands, { aspect = 1, calibration = null, previous = null,
+  sourceMirrored = false, retainLights = false, config = CONFIG } = {}) {
   const bySide = {};
   const detections = [];
   let ambiguous = false;
@@ -174,7 +231,8 @@ export function analyzeHands(hands, { aspect = 1, calibration = null, previous =
     const side = calibration?.labels?.[label] ?? label;
     const detection = { side, label, score: hand?.score ?? null, reason: null };
     detections.push(detection);
-    const { info, reason } = inspectHandGeometry(hand, aspect, config, calibration?.axisSign ?? -1);
+    const { info, reason } = inspectHandGeometry(hand, aspect, config,
+      calibration?.axisSign ?? cameraAxisSign(sourceMirrored));
     const reliableSide = ['Left','Right'].includes(side) && Number.isFinite(detection.score) &&
       detection.score >= config.handednessScore;
     if (!info || !reliableSide || bySide[side]) {
@@ -195,7 +253,7 @@ export function analyzeHands(hands, { aspect = 1, calibration = null, previous =
   const { Left: left, Right: right } = bySide;
   const degrees = right?.direction == null ? null : wrap(right.direction - (calibration?.angleOffset ?? 0));
   if (right) Object.assign(right, rightGesture(right, degrees, previous, config));
-  if (left) Object.assign(left, leftGesture(left, config));
+  if (left) Object.assign(left, leftGesture(left, config, retainLights));
   const rightCode = right?.candidate ?? null;
   const auxiliary = left?.candidate ?? null;
   const payload = { bySide, detections, degrees, rightCode, auxiliary, leftNeutral: left?.fist === true,

@@ -66,7 +66,14 @@
             <section aria-labelledby="diag-right-title"><h3 id="diag-right-title">Mano derecha</h3><dl id="diag-right"></dl></section>
           </div>
           <p id="diag-calibration" class="hint"></p>
+          <label class="form-check diag-source"><input class="form-check-input" id="source-mirror" type="checkbox">
+            El video de origen de mi cámara ya viene espejado
+          </label>
+          <p id="diag-coordinates" class="hint"></p>
+          <button class="btn outline" id="capture-diagnostic" type="button" disabled>Capturar gesto</button>
           <button class="btn outline" id="copy-diagnostic" type="button">Copiar diagnóstico</button>
+          <button class="btn outline" id="copy-capture" type="button" hidden>Copiar captura</button>
+          <p id="diag-capture-status" class="hint" role="status"></p>
           <span id="diag-copy-status" class="hint" role="status"></span>
           <textarea id="diag-copy-fallback" class="form-control" aria-label="Reporte de diagnóstico" readonly hidden></textarea>
         </details>
@@ -75,8 +82,8 @@
       <aside class="inspector" aria-labelledby="gesture-title">
         <div class="section-title"><h2 id="gesture-title">Lectura de gestos</h2><span id="angle" class="mono">—°</span></div>
         <p class="muted">Orientación del índice derecho</p>
-        <div id="compass" class="compass" role="group" aria-label="Ocho direcciones del índice">
-          <span class="compass-center" aria-hidden="true">+</span>
+        <div id="compass" class="compass" role="group" aria-label="Ocho direcciones del índice y parada">
+          <span id="compass-stop" class="compass-center" title="DETENER" aria-label="DETENER">■</span>
         </div>
         <dl class="readings">
           <div><dt>Gesto candidato</dt><dd id="candidate">—</dd></div>

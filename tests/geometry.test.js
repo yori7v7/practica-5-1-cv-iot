@@ -85,6 +85,7 @@ test('distingue STOP, ausencia, lateralidad dudosa, conflicto y proyección haci
 
 test('calibra etiquetas intercambiadas, ejes espejados y tamaño sin usar posición horizontal', () => {
   const calibration = new Calibration();
+  calibration.reset({ sourceMirrored: true });
   let now = 0;
   for (const sample of [hand('Left',FIST),hand('Right',FIST),hand('Left',INDEX,{flip:true}),
     hand('Left',INDEX,{ direction:90, flip:true })]) {

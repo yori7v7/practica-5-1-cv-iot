@@ -73,6 +73,7 @@ h3 { font-size: 1rem; margin-bottom: .8rem; }
 .diagnostics-hands dd { margin: 0; }
 .diagnostics #diag-copy-status { margin-inline-start: .5rem; }
 .diagnostics textarea { min-height: 8rem; margin-top: .55rem; }
+.diagnostics .diag-source { color: var(--muted); font-size: .82rem; margin-block: .45rem; overflow-wrap: anywhere; }
 .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--left); }
 .dot.right { background: var(--right); }
 .inspector { background: var(--panel); border-top: 2px solid #80364b; border-radius: 0 0 8px 8px; padding: 1rem clamp(.8rem, 2vw, 1.3rem) .7rem; }
@@ -80,7 +81,8 @@ h3 { font-size: 1rem; margin-bottom: .8rem; }
 .compass { width: min(100%, 185px); aspect-ratio: 1; margin: .8rem auto; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: .25rem; }
 .compass span { display: grid; place-items: center; background: #251b24; border: 1px solid var(--line); border-radius: 7px; font-size: 1.32rem; color: #dbbdcd; transition: background-color .15s, color .15s; }
 .compass span[data-active] { background: #8e2844; color: #fff; border-color: #ff94aa; }
-.compass .compass-center { grid-area: 2 / 2; color: #d198ab; }
+.compass .compass-center { grid-area: 2 / 2; color: #d198ab; font-size: .95rem; }
+.compass .compass-center[data-active] { color: #fff; background: #a92341; border-color: #ff94aa; }
 .readings { margin: 0; }
 .readings > div { display: grid; grid-template-columns: minmax(0,.95fr) minmax(0,1.05fr); gap: .45rem; padding: .45rem 0; border-top: 1px solid var(--line); align-items: baseline; }
 .readings dt, .services dt { font-size: .78rem; font-weight: 600; color: var(--muted); }

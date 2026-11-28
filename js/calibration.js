@@ -1,11 +1,11 @@
 import { CONFIG } from './config.js';
-import { angularDistance, inspectHandGeometry } from './gesture-engine.js';
+import { angularDistance, cameraAxisSign, inspectHandGeometry } from './gesture-engine.js';
 
 export const STEPS = [
   'Muestra sólo tu mano derecha cerrada. Deja el pulgar apoyado con naturalidad.',
   'Retira la derecha y muestra sólo tu mano izquierda cerrada, con el pulgar relajado.',
   'Con la izquierda fuera del cuadro, apunta con el índice derecho hacia arriba.',
-  'Con la izquierda fuera del cuadro, apunta con el índice derecho hacia tu derecha.',
+  'Con la izquierda fuera del cuadro, apunta con el índice derecho hacia el lado de tu propia mano derecha.',
 ];
 
 const MIN_SAMPLES = 4;
@@ -27,6 +27,7 @@ const messages = {
   fist: 'Puño todavía no reconocido. Recoge los cuatro dedos y apoya el pulgar con naturalidad.',
   index: 'Postura todavía no reconocida. Extiende el índice y recoge los otros dedos.',
   direction: 'Ajusta el índice hacia la dirección indicada.',
+  'opposite-side': 'El índice apunta al lado opuesto. Guíate por tu lado derecho físico.',
   hold: 'Mantén la postura.',
   capturing: 'Capturando muestras.',
   complete: 'Calibración completada. Mantén ambas manos dentro del cuadro.',
@@ -60,11 +61,12 @@ export class Calibration {
     this.reset();
   }
 
-  reset() {
+  reset({ sourceMirrored = false } = {}) {
     this.step = 0;
     this.capture = null;
     this.samples = [];
     this.result = null;
+    this.axisSign = cameraAxisSign(sourceMirrored);
     this.condition = 'waiting';
   }
 
@@ -92,7 +94,7 @@ export class Calibration {
     if (hands.length === 0) return this.reject('out-of-frame', now);
     if (hands.length > 1) return this.reject('one-hand', now);
     const [hand] = hands;
-    const { info, reason } = inspectHandGeometry(hand, aspect, this.config);
+    const { info, reason } = inspectHandGeometry(hand, aspect, this.config, this.axisSign);
     if (!info) return this.reject(reason === 'out-of-frame' ? reason : 'landmarks', now);
     if (hand.landmarks.some(({ x, y }) => x < -FRAME_MARGIN || x > 1 + FRAME_MARGIN ||
         y < -FRAME_MARGIN || y > 1 + FRAME_MARGIN)) return this.reject('out-of-frame', now);
@@ -110,9 +112,11 @@ export class Calibration {
     if (!pointing && !closedPose(info.fingers)) return this.reject('fist', now);
     if (pointing && !pointingPose(info.fingers)) return this.reject('index', now);
     const direction = info.direction;
+    if (this.step === 3 && direction !== null && angularDistance(direction, 270) <= 38) {
+      return this.reject('opposite-side', now);
+    }
     if ((this.step === 2 && (direction === null || angularDistance(direction, 0) > 34)) ||
-        (this.step === 3 && (direction === null ||
-          Math.min(angularDistance(direction, 90), angularDistance(direction, 270)) > 38))) {
+        (this.step === 3 && (direction === null || angularDistance(direction, 90) > 38))) {
       return this.reject('direction', now);
     }
 
@@ -120,8 +124,7 @@ export class Calibration {
     if (this.capture?.label !== undefined && this.capture.label !== label) {
       return this.reject('wrong-hand', now);
     }
-    const axis = this.step === 3 && angularDistance(direction, 270) < angularDistance(direction, 90) ? 270
-      : this.step === 3 ? 90 : 0;
+    const axis = this.step === 3 ? 90 : 0;
     const deviation = pointing ? signed(direction - axis) : null;
     if (pointing && this.capture && (this.capture.axis !== axis ||
         Math.abs(deviation - median(this.capture.angles)) > MAX_DRIFT)) return this.reject('hold', now);
@@ -149,13 +152,13 @@ export class Calibration {
     if (this.step < STEPS.length) return null;
 
     const [rightFist, leftFist, up, across] = this.samples;
-    const inverted = across.axis === 270;
-    const offset = up.deviation * (inverted ? -1 : 1);
+    const raw = angle => ((angle * this.axisSign) + 360) % 360;
     this.result = {
       labels: { [rightFist.label]: 'Right', [leftFist.label]: 'Left' },
       palms: { Right: rightFist.palm, Left: leftFist.palm },
-      axisSign: inverted ? 1 : -1,
-      angleOffset: Math.max(-MAX_TILT, Math.min(MAX_TILT, offset)),
+      axisSign: this.axisSign,
+      angleOffset: Math.max(-MAX_TILT, Math.min(MAX_TILT, up.deviation)),
+      references: { rawUp: raw(up.deviation), rawRight: raw(across.axis + across.deviation) },
     };
     this.condition = 'complete';
     return this.result;

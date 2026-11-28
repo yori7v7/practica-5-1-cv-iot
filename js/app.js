@@ -1,7 +1,7 @@
 import { CONFIG, PAGES_ORIGIN, TEST_VEHICLE } from './config.js';
 import { Camera } from './camera.js';
 import { HandTracker } from './hand-tracker.js';
-import { analyzeHands } from './gesture-engine.js';
+import { analyzeHands, displayFlipsCamera } from './gesture-engine.js';
 import { Calibration, STEPS } from './calibration.js';
 import { CommandController } from './command-controller.js';
 import { Correlation } from './correlation.js';
@@ -25,6 +25,7 @@ let lastAnalysis;
 let lastControl;
 let lastCaptureRender = -Infinity;
 let lastCaptureMessage;
+let strictLightAt = null;
 let reading = null;
 
 const lab = new LabSession({
@@ -98,7 +99,12 @@ const controller = new CommandController({
 const tracker = new HandTracker({
   video,
   onFrame(hands, aspect, now, stalledSince) {
-    let result = analyzeHands(hands, { aspect, calibration, previous: lastControl?.stable });
+    const sourceMirrored = ui.get('source-mirror').checked;
+    const retainLights = strictLightAt !== null && now - strictLightAt <= CONFIG.lightsHoldMs;
+    let result = analyzeHands(hands, { aspect, calibration, sourceMirrored,
+      previous: lastControl?.stable, retainLights });
+    if (result.code !== 16) strictLightAt = null;
+    else if (!result.bySide.Left.lightsRetained) strictLightAt = now;
     if (stalledSince !== undefined) result.since = stalledSince;
     lastFrame = hands;
     lastAnalysis = result;
@@ -108,7 +114,7 @@ const tracker = new HandTracker({
         calibrating = false;
         ui.text('calibration-hint', 'Calibración válida. Mantén ambas manos dentro del cuadro.');
         ui.log('Calibración anatómica y direccional completada.');
-        result = analyzeHands(hands, { aspect, calibration });
+        result = analyzeHands(hands, { aspect, calibration, sourceMirrored });
         lastAnalysis = result;
         refreshUi();
       } else renderCalibration(now);
@@ -116,9 +122,8 @@ const tracker = new HandTracker({
       controller.update(result, now);
     }
     renderCandidate();
-    ui.frame(result, hands, video, ui.get('mirror').checked);
-    diagnostics.update(result, calibrating ? null : controller.gestureStatus(now),
-      calibrating || calibration ? calibrator.status : null, now);
+    ui.frame(result, hands, video, displayFlip());
+    updateDiagnostics(now);
   },
   onError() { closeCamera('Error durante la inferencia.', true); },
 });
@@ -137,13 +142,17 @@ function renderCalibration(now) {
 
 function renderCandidate() {
   if (calibrating && lastAnalysis) {
+    if (lastAnalysis.kind === 'stop') {
+      ui.text('candidate', 'DETENER (previsualización)');
+      return;
+    }
     const codes = [lastAnalysis.rightCode, lastAnalysis.auxiliary].filter(code => code != null);
     const suggestions = codes.map(label);
     if (lastAnalysis.bySide.Right?.fist || lastAnalysis.bySide.Left?.fist) suggestions.push('Puño');
     ui.text('candidate', suggestions.length ? suggestions.join(' · ') + ' (previsualización)' : '—');
     return;
   }
-  const code = lastControl?.candidate ?? (lastAnalysis?.kind === 'stop' ? 0 : null);
+  const code = lastAnalysis?.kind === 'stop' ? 0 : lastControl?.candidate ?? null;
   const pending = { lost: 'Seguimiento incompleto', ambiguous: 'Indefinido', conflict: 'Conflicto entre manos' };
   ui.text('candidate', code === null ? pending[lastAnalysis?.kind] ?? '—' : label(code));
 }
@@ -175,6 +184,7 @@ function refreshUi() {
   ui.get('calibrate').disabled = cameraState !== 'Disponible';
   ui.get('calibration-capture').hidden = !calibrating;
   ui.text('calibrate', calibration || calibrating ? 'Repetir calibración' : 'Calibrar');
+  diagnostics.allowCapture(cameraState === 'Disponible' && state === 'LOCAL' && !remote && !busy && !calibrating);
   ui.text('remote-hint', !pageAllowed ? 'El envío remoto requiere el origen autorizado de GitHub Pages.' :
     'Requiere sesión, cámara calibrada, catálogo con DETENER, WSS y despacho seguro reciente.');
 }
@@ -240,9 +250,10 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
   calibrating = false;
   lastFrame = [];
   lastAnalysis = null;
+  strictLightAt = null;
   controller.close(reason, error);
   ui.frame(analyzeHands([]), lastFrame, video, false);
-  diagnostics.update(null, null, null, performance.now(), true);
+  updateDiagnostics(performance.now(), true);
   ui.text('calibration-hint', reason + ' Calibra después de iniciar la cámara.');
   ui.log(reason, true);
   refreshUi();
@@ -250,23 +261,46 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
 
 ui.get('start-camera').addEventListener('click', startCamera);
 ui.get('close-camera').addEventListener('click', () => closeCamera());
-ui.get('calibrate').addEventListener('click', () => {
+function startCalibration() {
   controller.disable();
   controller.start();
   calibration = null;
   calibrating = true;
+  strictLightAt = null;
   lastAnalysis = null;
-  calibrator.reset();
+  calibrator.reset({ sourceMirrored: ui.get('source-mirror').checked });
   lastCaptureRender = -Infinity;
   lastCaptureMessage = null;
   const now = performance.now();
   renderCalibration(now);
-  diagnostics.update(null, null, calibrator.status, now, true);
+  updateDiagnostics(now, true);
   refreshUi();
-});
-ui.get('mirror').addEventListener('change', event => {
-  ui.get('viewport').classList.toggle('mirrored', event.target.checked);
-  if (lastAnalysis) ui.frame(lastAnalysis, lastFrame, video, event.target.checked);
+}
+
+function displayFlip() {
+  return displayFlipsCamera(ui.get('mirror').checked, ui.get('source-mirror').checked);
+}
+
+function updateDiagnostics(now, force = false) {
+  diagnostics.update(lastAnalysis, calibrating || !lastAnalysis ? null : controller.gestureStatus(now),
+    calibrating || calibration ? calibrator.status : null, now, force, {
+      mirror: ui.get('mirror').checked, sourceMirrored: ui.get('source-mirror').checked, calibration,
+    });
+}
+
+function applyMirror() {
+  const flip = displayFlip();
+  ui.get('viewport').classList.toggle('mirrored', flip);
+  if (lastAnalysis) ui.frame(lastAnalysis, lastFrame, video, flip);
+  updateDiagnostics(performance.now(), true);
+}
+
+ui.get('calibrate').addEventListener('click', startCalibration);
+ui.get('mirror').addEventListener('change', applyMirror);
+ui.get('source-mirror').addEventListener('change', () => {
+  if (cameraState === 'Disponible') startCalibration();
+  else calibration = null;
+  applyMirror();
 });
 ui.get('stop').addEventListener('click', () => controller.stop());
 document.addEventListener('keydown', event => {
@@ -297,8 +331,10 @@ ui.get('sign-out').addEventListener('click', async () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) controller.fail('Página oculta.');
-  else { lab.expiry(); void lab.refreshDispatch(); }
+  if (document.hidden) {
+    diagnostics.cancelCapture();
+    controller.fail('Página oculta.');
+  } else { lab.expiry(); void lab.refreshDispatch(); }
 });
 window.addEventListener('pagehide', () => {
   if (cameraState === 'Disponible' || cameraState === 'Iniciando') closeCamera('Página cerrada.');
