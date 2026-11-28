@@ -59,7 +59,7 @@ const radians = degree => degree * Math.PI / 180;
 // and reproducible measurement noise. These are synthetic, not camera captures.
 export function naturalHand(label, pose, {
   thumbType = pose[0] === 'E' ? 'open' : pose === 'FFEEE' ? 'ok' : 'folded',
-  aspect = 16 / 9, scale = .18, direction = 0, tilt = 0, turn = 0, flip = false,
+  aspect = 16 / 9, scale = .18, direction = 0, tilt = 0, turn = 0, roll = 0, flip = false,
   bearings = {}, inclinations = {}, noise = .0035, seed = 1, tipGap = 0,
   x = label === 'Left' ? .34 : .67, y = .58, score = .94,
 } = {}) {
@@ -83,16 +83,19 @@ export function naturalHand(label, pose, {
     points[8] = [-.474 + tipGap, -1.029, .445];
   }
   const a = radians(tilt), b = radians(turn), r = radians(direction - (bearings[0] ?? spread[0]));
+  const c = radians(roll);
   const wiggle = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return (seed / 2 ** 32 - .5) * 2 * noise;
   };
   const world = points.map(([u, v, w]) => {
-    const pitch = v * Math.cos(a) - w * Math.sin(a);
-    const depth = v * Math.sin(a) + w * Math.cos(a);
-    const yaw = u * Math.cos(b) + depth * Math.sin(b);
+    const lateral = u * Math.cos(c) + w * Math.sin(c);
+    const wristDepth = -u * Math.sin(c) + w * Math.cos(c);
+    const pitch = v * Math.cos(a) - wristDepth * Math.sin(a);
+    const depth = v * Math.sin(a) + wristDepth * Math.cos(a);
+    const yaw = lateral * Math.cos(b) + depth * Math.sin(b);
     return [yaw * Math.cos(r) - pitch * Math.sin(r), yaw * Math.sin(r) + pitch * Math.cos(r),
-      -u * Math.sin(b) + depth * Math.cos(b)].map(value => value + wiggle());
+      -lateral * Math.sin(b) + depth * Math.cos(b)].map(value => value + wiggle());
   });
   const xyz = ([u, v, w]) => ({ x: u, y: v, z: w });
   return {

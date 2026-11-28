@@ -7,6 +7,8 @@ export const CONFIG = Object.freeze({
   armingMs: 5000,
   armingConfirmMs: 2000,
   armingFrameAgeMs: 100,
+  ambiguityPauseMs: 10000,
+  resumeFistsMs: 1000,
   lossMs: 200,
   ambiguityMs: 200,
   stopDebounceMs: 350,

@@ -30,6 +30,7 @@ let lastCaptureMessage;
 let strictLightAt = null;
 let previousDirection = null;
 let previousRightPreview = null;
+let rightPreviewFrame = null;
 let reading = null;
 let armWindow = null;
 let armTimer;
@@ -57,12 +58,12 @@ const adapter = {
   blockReason: operationBlocker,
   canStop: () => access().stop,
   resolve: code => lab.catalog?.get(code),
-  async send(code, isCurrent) {
+  async send(code, isCurrent, generation) {
     const command = this.resolve(code);
     if (!command || code === 64 || !(code === 0 ? this.canStop() : this.eligible())) {
       throw new Error('Se perdió la autorización de envío.');
     }
-    const observation = { correlation: new Correlation(command, TEST_VEHICLE), isCurrent, code, outcome: 'pending' };
+    const observation = { correlation: new Correlation(command, TEST_VEHICLE), isCurrent, code, generation, outcome: 'pending' };
     reading = observation;
     ui.text('correlation', 'En espera de REST y WSS.');
     try {
@@ -118,6 +119,8 @@ const tracker = new HandTracker({
       result.since = stalledSince;
       armWindow?.noteMissingFrame();
     } else {
+      rightPreviewFrame = result.rightCode !== null && frameTiming
+        ? { code:result.rightCode, sampledAt:frameTiming.sampledAt } : null;
       armWindow?.record(result.kind, frameTiming);
     }
     lastFrame = hands;
@@ -133,7 +136,7 @@ const tracker = new HandTracker({
         refreshUi();
       } else renderCalibration(now);
     } else {
-      controller.update(result, now);
+      controller.update(result, now, { frame:frameTiming, stalled:stalledSince !== undefined });
     }
     previousDirection = result.kind === 'direction' ? result.code : null;
     previousRightPreview = result.rightCode;
@@ -179,15 +182,20 @@ function renderCandidate() {
 function renderOperation() {
   const result = lastAnalysis;
   const code = result?.rightCode ?? null;
+  const previewAge = rightPreviewFrame ? performance.now() - rightPreviewFrame.sampledAt : Infinity;
+  const pendingPreview = result?.since !== undefined && previewAge >= 0 &&
+    previewAge <= CONFIG.armingFrameAgeMs ? rightPreviewFrame.code : null;
   const right = result?.bySide.Right;
   const { state, stable, candidate } = lastControl ?? {};
   const running = ['LOCAL','ARMADO','ENVIANDO'].includes(state);
   const confirmedDirection = running && !calibrating && result?.kind === 'direction' && stable === code;
   ui.text('right-preview', code !== null ? label(code) + ' · postura válida' :
+    pendingPreview !== null ? label(pendingPreview) + ' · última vista previa, esperando fotograma' :
     right?.fist ? 'Puño neutral' : right?.reason ?? '—');
   let status = '—';
   if (result) {
     if (calibrating) status = 'Calibración · vista previa';
+    else if (state === 'PAUSADO') status = 'Bloqueada · pausa por gesto ambiguo';
     else if (!running) status = 'Bloqueada · ' + (state === 'ERROR' ? 'error' : 'desarmada');
     else if (result.kind === 'lost') status = (stable === 0 ? 'DETENER' : 'Bloqueada') +
       ' · seguimiento incompleto';
@@ -199,7 +207,7 @@ function renderOperation() {
       (stable === result.code ? ' · confirmado' : ' · candidato sin confirmar');
     else status = 'Bloqueada · ' + (result.kind === 'conflict' ? 'conflicto' : 'gesto ambiguo');
   }
-  ui.renderCompass(code, confirmedDirection, result?.kind === 'stop');
+  ui.renderCompass(code ?? pendingPreview, confirmedDirection, result?.kind === 'stop');
   ui.text('combined-state', status);
   return status;
 }
@@ -227,26 +235,38 @@ function operationBlocker() {
 }
 
 function armingBlocker() {
-  return lastControl?.remote || lastControl?.busy
+  return lastControl?.remote || lastControl?.pause || lastControl?.busy
     ? 'Hay una operación remota en curso.' : operationBlocker();
 }
 
 function renderRemoteControls(blocker = armingBlocker()) {
   const remote = !!lastControl?.remote;
+  const pause = lastControl?.pause;
   const preparing = armWindow !== null;
   const feedback = armFeedback || (!preparing && lastControl?.disarmReason) || '';
   const connectionError = pageAllowed && (lab.api === 'No disponible' || !navigator.onLine ||
     (lab.unit?.activo && ['Desconectado','Reconectando','Error'].includes(lab.ws)));
-  ui.text('mode', preparing ? 'Preparando envío' : remote ? 'Envío remoto habilitado' :
+  ui.text('mode', preparing ? 'Preparando envío' : pause ? 'Control en pausa por gesto ambiguo' :
+    remote ? 'Envío remoto habilitado' :
     connectionError ? 'Error de conexión' : feedback || lastControl?.state === 'ERROR'
       ? 'Envío deshabilitado' : 'Modo local');
   ui.text('arm-feedback', feedback);
-  ui.get('enable').hidden = preparing || remote;
-  ui.get('enable').disabled = preparing || remote || !!blocker;
-  ui.get('disable').hidden = !remote;
-  ui.get('disable').disabled = !remote;
+  ui.get('enable').hidden = preparing || remote || !!pause;
+  ui.get('enable').disabled = preparing || remote || !!pause || !!blocker;
+  ui.get('disable').hidden = !remote && !pause;
+  ui.get('disable').disabled = !remote && !pause;
   ui.get('cancel-arm').hidden = !preparing;
   ui.get('arm-countdown').hidden = !preparing;
+  ui.get('pause-countdown').hidden = !pause;
+  if (pause) {
+    ui.text('pause-instruction',pause.awaitingStop
+      ? 'Esperando confirmación HTTP/WSS de DETENER. Después, mantén ambos puños durante 1 segundo.'
+      : 'DETENER aceptado por HTTP con evento WSS compatible. Mantén ambos puños durante 1 segundo para reanudar.');
+    ui.text('pause-time',Math.ceil(pause.remainingMs/1000) + ' s');
+    const progress = ui.get('pause-progress');
+    progress.max = CONFIG.resumeFistsMs;
+    progress.value = Math.min(pause.elapsedMs,CONFIG.resumeFistsMs);
+  }
 }
 
 function clearArming() {
@@ -349,6 +369,7 @@ function showCorrelation(observation, end = false) {
     } else if (observation.code === 0 && (status === 'ambiguous' || end)) {
       ui.text('http-result', 'DETENER aceptado por HTTP. Evento WSS sin confirmar.');
     }
+    if (observation.code === 0) controller.observePauseStop(observation.generation,status,end);
   }
 }
 
@@ -397,7 +418,7 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
   lastFrame = [];
   lastAnalysis = null;
   strictLightAt = null;
-  previousDirection = previousRightPreview = null;
+  previousDirection = previousRightPreview = rightPreviewFrame = null;
   controller.close(reason, error);
   ui.frame(analyzeHands([]), lastFrame, video, false);
   updateDiagnostics(performance.now(), true);
@@ -415,7 +436,7 @@ function startCalibration() {
   calibration = null;
   calibrating = true;
   strictLightAt = null;
-  previousDirection = previousRightPreview = null;
+  previousDirection = previousRightPreview = rightPreviewFrame = null;
   lastAnalysis = null;
   calibrator.reset({ sourceMirrored: ui.get('source-mirror').checked });
   lastCaptureRender = -Infinity;
@@ -516,6 +537,7 @@ if (pageAllowed) {
   setInterval(() => { if (!document.hidden) void lab.refreshDispatch(); }, CONFIG.dispatchPollMs);
   setInterval(() => {
     lab.expiry();
+    if (controller.pause) controller.tickPause();
     if (lastControl?.remote && !access().operate) controller.fail(operationBlocker() || 'Se perdió una condición de habilitación.');
     refreshUi();
   }, 250);

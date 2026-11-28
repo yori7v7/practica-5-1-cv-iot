@@ -170,6 +170,10 @@ Usa esta ficha para cada intento. Los campos pendientes se completan con observa
 | Según la tabla del README | Según catálogo | Pendiente | Pendiente | Pendiente | Pendiente |
 | Palma izquierda abierta | DEMO_ORIGINAL · 64 | Fuera del flujo remoto | Validación local pendiente | Fuera del flujo remoto | Pendiente |
 
+Para el último pulido, prueba primero en **LOCAL** DERECHA, RETROCEDER y ambas diagonales inferiores. Mantén cada gesto con la muñeca relajada y repite con un giro pequeño. Si alguno se interrumpe, usa **Diagnóstico de gestos → Capturar gesto → Copiar captura**. El ángulo corregido, el sector, la proyección del índice por longitud de palma y el motivo anatómico permiten distinguir un cambio de sector de un rechazo de postura o seguimiento.
+
+La comparación sintética de `b6c31ca`, `5bd63cb` y `19fd234` dio el mismo resultado en las tres versiones. De 120 posturas con giro longitudinal, 112 conservaron el sector nominal. Las otras ocho conservaron anatomía válida y cruzaron el límite visible de 22.5°. Se rechazaron las 72 variantes de V, palma abierta o dedo adicional y los cuatro casos de proyección axial. Las posturas reales del operador se comprueban aparte.
+
 ### C · Cambios de intención y STOP
 
 1. En modo local, alterna dos direcciones con ambas manos visibles. Mantén una dirección varios segundos y comprueba que el registro no genera ráfagas. Confirma la salida angular mientras cruzas límites.

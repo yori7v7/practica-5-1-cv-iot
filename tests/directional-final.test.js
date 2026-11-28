@@ -18,6 +18,24 @@ const analyze = (right, options = {}) => analyzeHands([
   naturalHand('Left',FIST,{aspect:options.aspect ?? aspect}),right,
 ], {aspect,...options});
 
+test('la rotación longitudinal conserva las posturas y el sector responde a la proyección visible del índice', () => {
+  for(const [index,[code]] of DIRECTIONS.entries()) {
+    const direction=index*45;
+    for(const roll of [-45,-30,0,30,45]) {
+      for(const [thumbType,tilt,turn] of [['across',-12,12],['wrapped',8,-12],['folded',0,0]]) {
+        const result=analyze(naturalHand('Right',INDEX,{aspect,direction,roll,thumbType,tilt,turn}));
+        assert.ok(result.bySide.Right.directional.valid);
+        const crosses=roll===45&&thumbType==='across';
+        assert.equal(result.code,crosses?DIRECTIONS[(index+1)%8][0]:code);
+        if(crosses) assert.ok(angularDistance(result.degrees,direction)>22.5);
+      }
+    }
+    for(const roll of [-45,0,45]) for(const pose of ['FEEFF','EEEEE','FEFEF']){
+      assert.equal(analyze(naturalHand('Right',pose,{aspect,direction,roll})).code,null);
+    }
+  }
+});
+
 test('la geometría local recupera dos dedos recogidos desde MCP aunque el estado genérico diga extendido', () => {
   for (const [direction,code] of [[0,1],[45,9],[90,8],[135,10],[180,2],[225,6],[270,4],[315,5]]) {
     const result = analyze(capturedPose(direction));

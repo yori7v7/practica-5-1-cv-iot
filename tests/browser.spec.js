@@ -343,6 +343,36 @@ test('el centro indica ambos puños y se apaga al abrirlos o perderlos sin borra
   await expect(page.locator('#combined-state')).toHaveText('DETENER · seguimiento incompleto');
 });
 
+test('una ausencia breve de resultado deja sólo la última vista previa y una detección perdida la limpia',async ({page})=>{
+  await page.route('**/js/hand-tracker.js',route=>route.fulfill({contentType:'text/javascript',body:trackerDouble}));
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect=await page.locator('#video').evaluate(video=>video.videoWidth/video.videoHeight);
+  const handRight=hand('Right',INDEX,{aspect,direction:90});
+  const snapshots=await page.evaluate(({handRight,aspect})=>{
+    const view=()=>({
+      preview:document.getElementById('right-preview').textContent,
+      arrows:document.querySelectorAll('#compass span[data-preview]').length,
+      confirmed:document.querySelectorAll('#compass span[data-active]').length,
+    });
+    const now=performance.now();
+    window.pushHands([handRight],aspect,now-70);
+    window.pushHands([],aspect,now,now-70);
+    const brief=view();
+    window.pushHands([handRight],aspect,now-101);
+    window.pushHands([],aspect,now,now-101);
+    const old=view();
+    window.pushHands([handRight],aspect,now);
+    window.pushHands([],aspect,now+1);
+    return {brief,old,lost:view()};
+  },{handRight,aspect});
+  expect(snapshots.brief).toEqual({preview:'DERECHA · última vista previa, esperando fotograma',arrows:1,confirmed:0});
+  expect(snapshots.old.arrows).toBe(0);
+  expect(snapshots.lost.arrows).toBe(0);
+  await expect(page.locator('#requested')).toHaveText('—');
+});
+
 test('cada dirección ilumina la vista previa de la derecha sola y desaparece al perder la postura', async ({page}) => {
   const outside = [];
   await page.route('**/*', route => {
@@ -585,7 +615,7 @@ async function readyPlatformLab(page, boundary) {
   await page.clock.install();
   await page.addInitScript(()=>{
     const fixture={requests:[], sockets:[], revision:'705,921,922', dispatch:'sin_dispositivo', issued:0,
-      failHealth:false, wallShift:0, armClickedAt:0, stopFailure:null};
+      failHealth:false, wallShift:0, armClickedAt:0, stopFailure:null, stopEvent:'unique'};
     window.fixture=fixture;
     const now=Date.now.bind(Date);
     Date.now=()=>now()+fixture.wallShift;
@@ -635,8 +665,13 @@ async function readyPlatformLab(page, boundary) {
         const [codigo,comando]={705:[0,'DETENER'],921:[8,'DERECHA'],922:[1,'AVANZAR']}[id_comando];
         const common={id_vehiculo:1,id_comando,comando,codigo,conectado:false,origen:'API'};
         const ws=fixture.sockets.at(-1);
-        if(ws.readyState===1)ws.frame({...common,id_evento:String(fixture.requests.length).padStart(32,'0'),
-          tipo_evento:'movimiento',timestamp:time});
+        if(ws.readyState===1) {
+          const event={...common,id_evento:String(fixture.requests.length).padStart(32,'0'),
+            tipo_evento:'movimiento',timestamp:time};
+          if(codigo!==0 || fixture.stopEvent!=='wrong') ws.frame(event);
+          else ws.frame({...event,timestamp:'2026-11-27T01:02:04.123456'});
+          if(codigo===0 && fixture.stopEvent==='duplicate') ws.frame({...event,id_evento:'b'.repeat(32)});
+        }
         return Response.json({...common,resultado:'ok',fecha_actualizacion:time});
       }
       throw new Error('Ruta imprevista: '+p);
@@ -687,7 +722,7 @@ async function recordForArming(page, hands, aspect, {
         const sampledAt=frozen ? clickedAt+start : now-duration;
         window.pushHands(hands,aspect,now,stalled ? now-70 : undefined,{sampledAt,completedAt:now});
       },Math.max(0,clickedAt+time-performance.now()));
-      if(interruption){
+      if(interruption && time+step<=end){
         setTimeout(()=>window.pushHands([],aspect,performance.now(),clickedAt+time-duration),
           Math.max(0,clickedAt+time+step-5-performance.now()));
       }
@@ -701,6 +736,101 @@ async function armWithFists(page, fists, aspect) {
   await page.clock.runFor(5000);
   await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
 }
+
+const actualFrame=(page,hands,aspect)=>page.evaluate(({hands,aspect})=>{
+  const now=performance.now();
+  window.pushHands(hands,aspect,now);
+  return now;
+},{hands,aspect});
+
+async function enterAmbiguityPause(page, shapes) {
+  const {left,aspect}=shapes;
+  const ambiguous=[left,naturalHand('Right','EEEEE',{aspect})];
+  await actualFrame(page,ambiguous,aspect);
+  await page.clock.runFor(200);
+  await actualFrame(page,ambiguous,aspect);
+}
+
+async function holdCurrentFists(page,hands,aspect,duration) {
+  await page.evaluate(({hands,aspect,duration})=>{
+    for(let offset=20;offset<=duration;offset+=50) {
+      setTimeout(()=>window.pushHands(hands,aspect,performance.now()),offset);
+    }
+  },{hands,aspect,duration});
+  await page.clock.runFor(duration+25);
+}
+
+test('la pausa espera STOP único, exige puños nuevos y confirma una transición nueva de 250 ms',async ({page})=>{
+  const boundary=[];
+  const shapes=await readyPlatformLab(page,boundary);
+  const {left,right,up,aspect}=shapes;
+  const fists=[left,right];
+  const ids=()=>page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos'))
+    .map(r=>JSON.parse(r.body).id_comando));
+  await page.locator('#hardware').check();
+  await armWithFists(page,fists,aspect);
+  await actualFrame(page,[left,up],aspect);
+  await page.clock.runFor(251);
+  await actualFrame(page,[left,up],aspect);
+  await expect.poll(ids).toEqual([922]);
+  await enterAmbiguityPause(page,shapes);
+  await expect(page.locator('#security-state')).toHaveText('PAUSADO');
+  await expect(page.locator('#mode')).toHaveText('Control en pausa por gesto ambiguo');
+  await expect(page.locator('#disable')).toBeVisible();
+  await expect(page.locator('#pause-instruction')).toContainText('Esperando confirmación HTTP/WSS');
+  await expect.poll(ids).toEqual([922,705]);
+  await holdCurrentFists(page,fists,aspect,1200);
+  await expect(page.locator('#security-state')).toHaveText('PAUSADO');
+  await page.clock.runFor(3900);
+  await expect(page.locator('#pause-instruction')).toContainText('evento WSS compatible');
+  expect(await page.locator('#pause-progress').evaluate(node=>node.value)).toBe(0);
+  await actualFrame(page,[left,up],aspect);
+  await page.clock.runFor(250);
+  await actualFrame(page,[left,up],aspect);
+  await expect(page.locator('#combined-state')).toHaveText('Bloqueada · pausa por gesto ambiguo');
+  await holdCurrentFists(page,fists,aspect,1120);
+  await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+  expect(await ids()).toEqual([922,705]);
+  await actualFrame(page,[left,up],aspect);
+  await page.clock.runFor(251);
+  await actualFrame(page,[left,up],aspect);
+  await expect.poll(ids).toEqual([922,705,922]);
+  await actualFrame(page,fists,aspect);
+  await expect.poll(ids).toEqual([922,705,922,705]);
+  expect(boundary).toEqual([]);
+});
+
+test('correlación de otro STOP, duplicidad de coincidencias y pérdida de API o WSS cancelan la pausa',async ({page})=>{
+  const boundary=[];
+  const shapes=await readyPlatformLab(page,boundary);
+  const {left,right,aspect}=shapes;
+  await page.locator('#hardware').check();
+  const fists=[left,right];
+  for(const behavior of ['wrong','duplicate','wss','api']){
+    await page.evaluate(value=>{window.fixture.stopEvent=value;},behavior);
+    await armWithFists(page,fists,aspect);
+    await enterAmbiguityPause(page,shapes);
+    if(behavior==='wrong') await page.clock.runFor(5100);
+    if(behavior==='wss') await page.evaluate(()=>window.fixture.sockets.at(-1).close());
+    if(behavior==='api') await page.evaluate(()=>{
+      window.fixture.failHealth=true;
+      window.dispatchEvent(new Event('online'));
+    });
+    await expect(page.locator('#security-state')).toHaveText('ERROR');
+    await expect(page.locator('#pause-countdown')).toBeHidden();
+    await expect(page.locator('#arm-feedback')).toContainText(behavior==='wss'?'Canal WSS desconectado':
+      behavior==='api'?'API no disponible':'DETENER carece de confirmación WSS suficiente');
+    await holdCurrentFists(page,fists,aspect,1120);
+    await expect(page.locator('#security-state')).toHaveText('ERROR');
+    if(behavior==='wss'){
+      await page.clock.runFor(1500);
+      await expect(page.locator('#wss-state')).toHaveText('Disponible');
+    }
+  }
+  expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos'))
+    .map(r=>JSON.parse(r.body).id_comando))).toEqual([705,705,705,705]);
+  expect(boundary).toEqual([]);
+});
 
 test('el panel permanece accesible en móvil y sólo envía tras armar con fotogramas nuevos', async ({page}) => {
   await page.setViewportSize({width:390,height:720});
@@ -795,10 +925,10 @@ test('un cuadro nuevo puede confirmar en la fase adicional pese a avisos breves 
   await expect(page.locator('#arm-countdown')).toBeHidden();
   const posts=()=>page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')).length);
   expect(await posts()).toBe(0);
-  await feed([left,right],[8900]);
-  await feed([],[9000,9199]);
+  const stillTrackedAt=await actualFrame(page,[left,right],aspect);
+  await feed([],[stillTrackedAt+50,stillTrackedAt+249]);
   await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
-  await feed([],[9200]);
+  await feed([],[stillTrackedAt+250]);
   await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
   await expect(page.locator('#arm-feedback')).toHaveText('Pérdida de seguimiento.');
   await expect.poll(posts).toBe(1);
