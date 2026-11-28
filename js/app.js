@@ -171,7 +171,7 @@ function renderOperation() {
   const right = result?.bySide.Right;
   const { state, stable, candidate } = lastControl ?? {};
   const running = ['LOCAL','ARMADO','ENVIANDO'].includes(state);
-  const activeDirection = running && !calibrating && result?.kind === 'direction' ? stable : null;
+  const confirmedDirection = running && !calibrating && result?.kind === 'direction' && stable === code;
   const activeStop = running && !calibrating && stable === 0 && (result?.kind === 'stop' || candidate == null);
   ui.text('right-preview', code !== null ? label(code) + ' · postura válida' :
     right?.fist ? 'Puño neutral' : right?.reason ?? '—');
@@ -187,7 +187,7 @@ function renderOperation() {
       (stable === result.code ? ' · confirmado' : ' · candidato sin confirmar');
     else status = 'Bloqueada · ' + (result.kind === 'conflict' ? 'conflicto' : 'gesto ambiguo');
   }
-  ui.renderCompass(activeDirection, activeStop);
+  ui.renderCompass(code, confirmedDirection, activeStop);
   ui.text('combined-state', status);
   ui.get('enable').disabled = !canArmFromGesture() || !access().operate || !!lastControl?.remote || !!lastControl?.busy;
   return status;

@@ -83,11 +83,11 @@ function inspectFinger(world, image, i, generic, config) {
     if (state === 'ambiguo' && measures.minimumJoint >= (useWorld ? 129 : 133) &&
         measures.ratio >= 0.88 && measures.span >= 0.40 && measures.advance >= 0.35) state = 'extendido';
   } else {
-    // Una extensión clara en imagen veta un cierre débil inferido en 3D.
+    // La extensión en imagen veta el repliegue. Para el pulgar se conserva la comprobación anatómica 3D.
     const clearImageExtension = samePointsInImage === 'extendido' &&
       (imageMeasure.advance > 0.31 || imageMeasure.side > 0.43);
     if (state === 'recogido' && clearImageExtension) state = 'ambiguo';
-    if (state === 'ambiguo' && useWorld && !clearImageExtension && generic?.state === 'flex' &&
+    if (state === 'ambiguo' && useWorld && generic?.state === 'flex' &&
         (i === 0 ? generic.thumb : measures.advance <= 0.34 && samePointsInImage !== 'extendido')) state = 'recogido';
   }
   return { ...measures, state, source, name: names[i] };

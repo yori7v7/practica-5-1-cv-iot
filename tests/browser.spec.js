@@ -241,7 +241,7 @@ test('L sostenida con ruido se emite una vez y la captura local distingue espera
   expect(outside).toEqual([]);
 });
 
-test('la brújula conserva el gesto confirmado durante un candidato breve y se apaga ante pérdida o STOP', async ({page}) => {
+test('la brújula distingue un candidato inmediato del gesto confirmado y limpia la confirmación ante pérdida o STOP', async ({page}) => {
   const writes = [];
   await page.route('**/*', route => {
     const request = route.request();
@@ -262,15 +262,20 @@ test('la brújula conserva el gesto confirmado durante un candidato breve y se a
   const feed = (hands, times) => page.evaluate(({hands,times,aspect}) =>
     times.forEach(now => window.pushHands(hands,aspect,now)),{hands,times,aspect});
   const arrows = page.locator('#compass span[data-active]:not(#compass-stop)');
+  const preview = page.locator('#compass [data-preview]');
   await feed([left,right],[0]);
   await expect(arrows).toHaveCount(0);
+  await expect(preview).toHaveAttribute('aria-label','DERECHA');
   await feed([left,right],[250]);
   await expect(arrows).toHaveAttribute('aria-label','DERECHA');
   await expect(arrows).toHaveCSS('transition-duration','0s');
+  await expect(preview).toHaveCount(0);
   await feed([left,diagonal],[300]);
   await expect(page.locator('#right-preview')).toContainText('RETROCEDER DERECHA');
   await expect(page.locator('#combined-state')).toContainText('candidato sin confirmar');
-  await expect(arrows).toHaveAttribute('aria-label','DERECHA');
+  await expect(page.locator('#stable')).toHaveText('DERECHA');
+  await expect(arrows).toHaveCount(0);
+  await expect(preview).toHaveAttribute('aria-label','RETROCEDER DERECHA');
   await feed([left,right],[330]);
   await expect(arrows).toHaveAttribute('aria-label','DERECHA');
   await feed([left,diagonal],[400,650]);
@@ -279,15 +284,67 @@ test('la brújula conserva el gesto confirmado durante un candidato breve y se a
   await expect(page.locator('#right-preview')).toContainText('RETROCEDER DERECHA');
   await expect(page.locator('#combined-state')).toContainText('seguimiento incompleto');
   await expect(arrows).toHaveCount(0);
+  await expect(preview).toHaveAttribute('aria-label','RETROCEDER DERECHA');
   await feed([diagonal],[900]);
   await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
   await feed([left,right],[950,1200]);
   await expect(arrows).toHaveAttribute('aria-label','DERECHA');
   await page.keyboard.press('Escape');
   await expect(arrows).toHaveCount(0);
+  await expect(preview).toHaveAttribute('aria-label','DERECHA');
   await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
   await expect(page.locator('#requested')).toHaveText('DETENER · Local');
   expect(writes).toEqual([]);
+});
+
+test('cada dirección ilumina la vista previa de la derecha sola y desaparece al perder la postura', async ({page}) => {
+  const outside = [];
+  await page.route('**/*', route => {
+    const request = route.request();
+    if (request.method() !== 'GET' || new URL(request.url()).hostname !== 'localhost') {
+      outside.push({ method:request.method(), url:request.url() });
+      return route.abort();
+    }
+    return request.url().endsWith('/js/hand-tracker.js')
+      ? route.fulfill({contentType:'text/javascript',body:trackerDouble}) : route.continue();
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth / v.videoHeight);
+  const feed = (hands, now) => page.evaluate(({hands,aspect,now}) =>
+    window.pushHands(hands,aspect,now), {hands,aspect,now});
+  const preview = page.locator('#compass [data-preview]');
+  const active = page.locator('#compass [data-active]');
+  for (const [i,[direction,name,arrow]] of [
+    [357,'AVANZAR','↑'],[45,'AVANZAR DERECHA','↗'],[90,'DERECHA','→'],[135,'RETROCEDER DERECHA','↘'],
+    [180,'RETROCEDER','↓'],[225,'RETROCEDER IZQUIERDA','↙'],[270,'IZQUIERDA','←'],[315,'AVANZAR IZQUIERDA','↖'],
+  ].entries()) {
+    await feed([hand('Right',INDEX,{aspect,direction})],i*40);
+    await expect(preview).toHaveAttribute('aria-label',name);
+    await expect(preview).toHaveText(arrow);
+    await expect(preview).toHaveCSS('background-color','rgb(142, 40, 68)');
+    await expect(preview).toHaveCSS('border-top-style','dashed');
+    await expect(active).toHaveCount(0);
+    await expect(page.locator('#right-preview')).toHaveText(name + ' · postura válida');
+    await expect(page.locator('#combined-state')).toHaveText('Bloqueada · seguimiento incompleto');
+    if (i === 0) await expect(page.locator('#angle')).toHaveText('357°');
+  }
+  await expect(page.locator('#requested')).toHaveText('—');
+  await expect(page.locator('#http-result')).toHaveText('—');
+  await expect(page.locator('#enable')).toBeDisabled();
+  const left = hand('Left',FIST,{aspect});
+  await feed([left],320);
+  await expect(preview).toHaveCount(0);
+  await feed([hand('Right',INDEX,{aspect})],360);
+  await expect(preview).toHaveCount(1);
+  await feed([left,naturalHand('Right','FEEFF',{aspect})],400);
+  await expect(preview).toHaveCount(0);
+  await feed([left,hand('Right',FIST,{aspect})],440);
+  await expect(active).toHaveAttribute('id','compass-stop');
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
+  expect(outside).toEqual([]);
 });
 
 test('una sola derecha tiene vista previa y captura, mientras que la pérdida real bloquea la operación', async ({page}) => {

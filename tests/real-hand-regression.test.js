@@ -57,6 +57,9 @@ test('un pulgar relajado junto a los nudillos cuenta como puño sólo con los cu
     assert.equal(stopped.kind, 'stop');
     assert.equal(stopped.code, 0);
     assert.equal(frame(left).kind, 'lost');
+    const move = frame(left, naturalHand('Right', INDEX, { direction:225, thumbType:'across' }));
+    assert.equal(move.leftNeutral, true);
+    assert.equal(move.code, 6);
     assert.equal(frame(beside('Left', 'FFFFE'), right).leftNeutral, false);
     assert.equal(frame(left, beside('Right', INDEX)).rightNeutral, false);
   }

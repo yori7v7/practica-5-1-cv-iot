@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Calibration } from '../js/calibration.js';
+import { DIRECTIONS } from '../js/config.js';
 import { analyzeHands, angularDistance, sector } from '../js/gesture-engine.js';
 import { hand, naturalHand, FIST, INDEX } from './hands.js';
 
@@ -61,6 +62,28 @@ test('world landmarks coherentes con repliegue y una extensión clara contradich
     const result = analyze(bent);
     assert.equal(result.code,null);
     assert.equal(result.bySide.Right.directional.fingers[3].state,'ambiguo');
+  }
+});
+
+test('las ocho direcciones recuperan el pulgar recogido verificado en 3D cuando su imagen discrepa', () => {
+  for (const [i, [code, name]] of DIRECTIONS.entries()) {
+    for (const [imageAspect, scale, tilt, turn] of [[.75,.13,-7,5],[aspect,.18,-20,18],[2,.15,12,-9]]) {
+      const options = { aspect:imageAspect, scale, tilt, turn };
+      const right = capturedPose(i * 45, options);
+      const extended = capturedPose(i * 45, { ...options, thumbType:'open' });
+      right.landmarks.splice(1, 4, ...extended.landmarks.slice(1, 5));
+
+      const imageOnly = analyze({ ...right, world:undefined }, { aspect:imageAspect });
+      assert.equal(imageOnly.bySide.Right.directional.fingers[0].state, 'extendido', name);
+      assert.equal(imageOnly.rightCode, null, name);
+
+      const restored = analyze(right, { aspect:imageAspect });
+      assert.equal(restored.leftNeutral, true, name);
+      assert.equal(restored.bySide.Right.thumbState, 'across', name);
+      assert.equal(restored.bySide.Right.directional.fingers[0].source, 'world landmarks', name);
+      assert.equal(restored.code, code, name);
+      assert.equal(analyze(extended, { aspect:imageAspect }).code, null, name);
+    }
   }
 });
 

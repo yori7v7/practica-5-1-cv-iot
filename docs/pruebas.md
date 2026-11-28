@@ -122,6 +122,27 @@ Node conserva los 87 casos de referencia y añade 7. Playwright conserva los 11 
 
 **Validación humana pendiente del pulido.** Recarga Chrome en el servidor local, inicia la cámara y calibra. Mantén la L cinco segundos con el puño derecho neutral y verifica una entrada en el registro. Haz neutral y repite. Prueba las ocho direcciones con el índice relajado, mantén las inferiores varios segundos y alterna dos direcciones. Cierra ambos puños sin apretar y comprueba DETENER y el centro de la brújula. Repite V, OK y palma abierta. Durante una dirección, retira una mano y verifica que se apaga la flecha, sigue disponible la vista previa y el control indica DETENER al cumplirse el plazo de pérdida.
 
+## Recuperación de la vista previa y de la postura direccional
+
+El operador confirmó que los 13 comandos seguían funcionando en `58b9227` y reportó que algunas direcciones exigían posturas más rígidas. También reportó una lectura individual de AVANZAR a 357° con la izquierda ausente y la brújula apagada. El mismo caso, inyectado con puntos sintéticos en Chrome, encendió la celda en `b6c31ca`, quedó apagado en `58b9227` y volvió a encenderla como vista previa en la corrección. El comando solicitado permaneció vacío en las tres ejecuciones.
+
+La diferencia de anatomía reproducible fue el veto añadido al rescate del pulgar. Cuando la imagen indicaba extensión pero la anatomía en coordenadas mundiales lo identificaba recogido, `58b9227` podía devolver «Pulgar sin cierre verificable». Se recuperó la comprobación 3D de `b6c31ca` para ese caso. Los dedos largos conservan su veto ante extensión en imagen y un pulgar inequívocamente extendido se rechaza. El criterio adicional para un índice moderadamente curvado sólo actuaba sobre un índice ya ambiguo, así que se conservó. La neutralidad, la calibración y la histéresis de 5° se conservaron. El puño relajado de la izquierda también se probó como neutral para un desplazamiento.
+
+| Caso sintético | `b6c31ca` | `58b9227` | Corrección |
+| --- | ---: | ---: | ---: |
+| Direcciones válidas con rotación y variación de aspecto | 24/24 | 24/24 | 24/24 |
+| Direcciones con pulgar recogido en 3D e imagen discrepante | 24/24 | 0/24 | 24/24 |
+| Vista previa geométrica con la izquierda ausente y operación bloqueada | 24/24 | 24/24 | 24/24 |
+| Direcciones con índice moderadamente curvado | 0/24 | 22/24 | 22/24 |
+| Rechazo de V, palma abierta y dedo largo adicional | 21/21 | 21/21 | 21/21 |
+| Rechazo de proyección axial | 4/4 | 4/4 | 4/4 |
+
+Los 121 casos se ejecutaron con los mismos landmarks sobre las tres versiones. En una secuencia direccional aparte, las tres confirmaron a **250 ms** y detuvieron a **200 ms** de la primera pérdida. Estos casos identifican la diferencia de código y no reproducen las manos del operador.
+
+**Suites finales.** 95 pruebas Node y 13 Playwright, 108 aprobadas, 0 fallos y 0 omisiones. La nueva prueba de navegador verifica las ocho flechas con sólo la mano derecha, el primer cuadro válido, la desaparición de la indicación, el centro de DETENER y la ausencia de solicitudes a partir de la vista previa.
+
+**Validación humana pendiente.** Recarga Chrome. Prueba las ocho flechas con sólo la derecha y comprueba que el borde discontinuo acompaña la vista previa. Repite con el puño izquierdo relajado y comprueba la confirmación. Retira cada mano por separado. Verifica el centro con ambos puños y repite LUCES, V, OK y palma abierta.
+
 ## Procedimientos académicos A–E
 
 ### A · Ambas manos y encuadre

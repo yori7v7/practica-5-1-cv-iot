@@ -89,8 +89,12 @@ export class Ui {
     this.draw(result.bySide, hands, video, mirror);
   }
 
-  renderCompass(direction, stopped) {
-    for (const [code, node] of this.compass) node.toggleAttribute('data-active', code === direction);
+  renderCompass(direction, confirmed, stopped) {
+    for (const [code, node] of this.compass) {
+      const selected = code === direction;
+      node.toggleAttribute('data-active', selected && confirmed);
+      node.toggleAttribute('data-preview', selected && !confirmed);
+    }
     this.get('compass-stop').toggleAttribute('data-active', stopped);
   }
 
