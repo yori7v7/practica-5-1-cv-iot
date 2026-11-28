@@ -5,10 +5,12 @@ import { analyzeHands } from './gesture-engine.js';
 import { Calibration, STEPS } from './calibration.js';
 import { CommandController } from './command-controller.js';
 import { Correlation } from './correlation.js';
+import { Diagnostics } from './diagnostics.js';
 import { LabSession } from './lab-session.js';
 import { Ui, label } from './ui.js';
 
 const ui = new Ui();
+const diagnostics = new Diagnostics(ui);
 const video = ui.get('video');
 const camera = new Camera(video);
 const calibrator = new Calibration();
@@ -21,6 +23,8 @@ let cameraGeneration = 0;
 let lastFrame = [];
 let lastAnalysis;
 let lastControl;
+let lastCaptureRender = -Infinity;
+let lastCaptureMessage;
 let reading = null;
 
 const lab = new LabSession({
@@ -96,37 +100,59 @@ const tracker = new HandTracker({
   onFrame(hands, aspect, now, stalledSince) {
     let result = analyzeHands(hands, { aspect, calibration, previous: lastControl?.stable });
     if (stalledSince !== undefined) result.since = stalledSince;
+    lastFrame = hands;
+    lastAnalysis = result;
     if (calibrating) {
-      const step = calibrator.step;
       calibration = calibrator.update(hands, aspect, now);
       if (calibration) {
         calibrating = false;
         ui.text('calibration-hint', 'Calibración válida. Mantén ambas manos dentro del cuadro.');
         ui.log('Calibración anatómica y direccional completada.');
         result = analyzeHands(hands, { aspect, calibration });
+        lastAnalysis = result;
         refreshUi();
-      } else if (calibrator.step !== step) renderCalibration();
+      } else renderCalibration(now);
     } else {
       controller.update(result, now);
-      if (result.code === null) ui.text('candidate', ({ lost: 'Seguimiento incompleto', ambiguous: 'Indefinido',
-        conflict: 'Conflicto entre manos' })[result.kind] ?? '—');
     }
-    lastFrame = hands;
-    lastAnalysis = result;
+    renderCandidate();
     ui.frame(result, hands, video, ui.get('mirror').checked);
+    diagnostics.update(result, calibrating ? null : controller.gestureStatus(now),
+      calibrating || calibration ? calibrator.status : null, now);
   },
   onError() { closeCamera('Error durante la inferencia.', true); },
 });
 
-function renderCalibration() {
-  ui.text('calibration-hint', (calibrator.step + 1) + ' de ' + STEPS.length + ' · ' + STEPS[calibrator.step]);
+function renderCalibration(now) {
+  const { step, total, validSamples, requiredSamples, progress, message } = calibrator.status;
+  const instruction = (step + 1) + ' de ' + total + ' · ' + STEPS[step] + ' ' + message;
+  if (now - lastCaptureRender < 150 && instruction === lastCaptureMessage) return;
+  lastCaptureRender = now;
+  lastCaptureMessage = instruction;
+  ui.text('calibration-hint', instruction);
+  const percent = Math.floor(progress * 100);
+  ui.get('calibration-progress').value = percent;
+  ui.text('calibration-samples', validSamples + ' muestras válidas · mínimo ' + requiredSamples + ' · ' + percent + ' %');
+}
+
+function renderCandidate() {
+  if (calibrating && lastAnalysis) {
+    const codes = [lastAnalysis.rightCode, lastAnalysis.auxiliary].filter(code => code != null);
+    const suggestions = codes.map(label);
+    if (lastAnalysis.bySide.Right?.fist || lastAnalysis.bySide.Left?.fist) suggestions.push('Puño');
+    ui.text('candidate', suggestions.length ? suggestions.join(' · ') + ' (previsualización)' : '—');
+    return;
+  }
+  const code = lastControl?.candidate ?? (lastAnalysis?.kind === 'stop' ? 0 : null);
+  const pending = { lost: 'Seguimiento incompleto', ambiguous: 'Indefinido', conflict: 'Conflicto entre manos' };
+  ui.text('candidate', code === null ? pending[lastAnalysis?.kind] ?? '—' : label(code));
 }
 
 function refreshUi() {
-  const { state = 'DESARMADO', remote, candidate, stable, busy } = lastControl ?? {};
+  const { state = 'DESARMADO', remote, stable, busy } = lastControl ?? {};
   ui.text('security-state', state);
   ui.text('mode', remote ? 'Envío remoto habilitado' : 'Modo local');
-  ui.text('candidate', label(candidate));
+  renderCandidate();
   ui.text('stable', label(stable));
   ui.service('camera-state', cameraState);
   ui.service('api-state', lab.api);
@@ -147,6 +173,8 @@ function refreshUi() {
   ui.get('close-camera').disabled = !['Disponible','Iniciando'].includes(cameraState);
   ui.get('start-camera').disabled = ['Disponible','Iniciando'].includes(cameraState);
   ui.get('calibrate').disabled = cameraState !== 'Disponible';
+  ui.get('calibration-capture').hidden = !calibrating;
+  ui.text('calibrate', calibration || calibrating ? 'Repetir calibración' : 'Calibrar');
   ui.text('remote-hint', !pageAllowed ? 'El envío remoto requiere el origen autorizado de GitHub Pages.' :
     'Requiere sesión, cámara calibrada, catálogo con DETENER, WSS y despacho seguro reciente.');
 }
@@ -210,10 +238,11 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
   cameraState = error ? 'Error' : 'Desconectado';
   calibration = null;
   calibrating = false;
-  controller.close(reason, error);
   lastFrame = [];
-  lastAnalysis = analyzeHands([]);
-  ui.frame(lastAnalysis, lastFrame, video, false);
+  lastAnalysis = null;
+  controller.close(reason, error);
+  ui.frame(analyzeHands([]), lastFrame, video, false);
+  diagnostics.update(null, null, null, performance.now(), true);
   ui.text('calibration-hint', reason + ' Calibra después de iniciar la cámara.');
   ui.log(reason, true);
   refreshUi();
@@ -226,8 +255,13 @@ ui.get('calibrate').addEventListener('click', () => {
   controller.start();
   calibration = null;
   calibrating = true;
+  lastAnalysis = null;
   calibrator.reset();
-  renderCalibration();
+  lastCaptureRender = -Infinity;
+  lastCaptureMessage = null;
+  const now = performance.now();
+  renderCalibration(now);
+  diagnostics.update(null, null, calibrator.status, now, true);
   refreshUi();
 });
 ui.get('mirror').addEventListener('change', event => {

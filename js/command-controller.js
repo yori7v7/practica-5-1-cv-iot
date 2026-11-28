@@ -38,6 +38,14 @@ export class CommandController {
   emit() { this.onChange({ state: this.state, remote: this.remote, candidate: this.candidate?.code ?? null,
     stable: this.stable, busy: !!(this.flight || this.stopPending) }); }
 
+  gestureStatus(now) {
+    return {
+      candidate: this.candidate?.code ?? null,
+      stable: this.stable,
+      elapsedMs: this.candidate ? Math.max(0, now - this.candidate.since) : 0,
+    };
+  }
+
   fail(reason) {
     if (!this.remote) return false;
     this.halt(reason, 'ERROR');
@@ -98,7 +106,6 @@ export class CommandController {
       this.observeNeutral(now);
       return;
     }
-    this.fists = false;
     if (['lost', 'ambiguous', 'conflict'].includes(gesture.kind)) {
       this.candidate = null;
       this.neutralSince = null;
@@ -117,6 +124,7 @@ export class CommandController {
       return;
     }
 
+    this.fists = false;
     this.invalidSince = this.invalidKind = null;
     if (gesture.leftNeutral) this.observeNeutral(now);
     else this.neutralSince = null;

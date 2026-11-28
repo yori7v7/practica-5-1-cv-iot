@@ -1,57 +1,163 @@
 import { CONFIG } from './config.js';
-import { angularDistance, handGeometry } from './gesture-engine.js';
+import { angularDistance, inspectHandGeometry } from './gesture-engine.js';
 
 export const STEPS = [
-  'Muestra sólo tu mano derecha cerrada.',
-  'Muestra sólo tu mano izquierda cerrada.',
-  'Con la mano izquierda fuera del cuadro, extiende sólo el índice derecho hacia arriba.',
-  'Mantén la izquierda fuera del cuadro y apunta con el índice derecho hacia tu derecha.',
+  'Muestra sólo tu mano derecha cerrada. Deja el pulgar apoyado con naturalidad.',
+  'Retira la derecha y muestra sólo tu mano izquierda cerrada, con el pulgar relajado.',
+  'Con la izquierda fuera del cuadro, apunta con el índice derecho hacia arriba.',
+  'Con la izquierda fuera del cuadro, apunta con el índice derecho hacia tu derecha.',
 ];
 
-export class Calibration {
-  constructor(config = CONFIG) { this.config = config; this.reset(); }
+const MIN_SAMPLES = 4;
+const MAX_PAUSE_MS = 220;
+const MAX_SAMPLES = 48;
+const MAX_DRIFT = 22;
+const MAX_TILT = 12;
+const FRAME_MARGIN = 0.035;
+const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const signed = value => ((value + 540) % 360) - 180;
 
-  reset() { this.step = 0; this.capture = null; this.samples = []; this.result = null; }
+const messages = {
+  waiting: 'Muestra la mano indicada.',
+  'out-of-frame': 'Mano fuera del encuadre o sin detección. Acércala al centro.',
+  'one-hand': 'Deja únicamente la mano indicada dentro del cuadro.',
+  landmarks: 'El seguimiento es incompleto. Muestra la mano entera y evita taparla.',
+  handedness: 'Lateralidad inestable. Gira un poco la mano y evita cubrirla.',
+  'wrong-hand': 'Mano incorrecta detectada. Retírala y muestra la indicada.',
+  fist: 'Puño todavía no reconocido. Recoge los cuatro dedos y apoya el pulgar con naturalidad.',
+  index: 'Postura todavía no reconocida. Extiende el índice y recoge los otros dedos.',
+  direction: 'Ajusta el índice hacia la dirección indicada.',
+  hold: 'Mantén la postura.',
+  capturing: 'Capturando muestras.',
+  complete: 'Calibración completada. Mantén ambas manos dentro del cuadro.',
+};
+
+function closedFinger(finger) {
+  // Los dedos doblados en el nudillo también pueden conservar IP casi rectas.
+  if (finger.ratio <= 0.79) return finger.palmReach <= 0.46;
+  return (Math.min(...finger.joints) <= 145 && finger.palmReach <= 0.41) ||
+    (finger.tipToPalm <= 0.68 && finger.palmReach <= 0.18 && finger.tipToBase >= 0.20);
+}
+
+function clearlyOpenThumb(thumb) {
+  return thumb.tipToPalm > 0.82 && thumb.tipToBase > 0.67 &&
+    thumb.ratio >= 0.91 && Math.min(...thumb.joints) >= 146;
+}
+
+function closedPose([thumb, ...fingers]) {
+  return !clearlyOpenThumb(thumb) && fingers.every(closedFinger);
+}
+
+function pointingPose(fingers) {
+  const [thumb, index, ...others] = fingers;
+  return !clearlyOpenThumb(thumb) && Math.min(...index.joints) >= 134 && index.ratio >= 0.87 &&
+    index.tipToBase >= 0.32 && others.every(closedFinger);
+}
+
+export class Calibration {
+  constructor(config = CONFIG) {
+    this.config = config;
+    this.reset();
+  }
+
+  reset() {
+    this.step = 0;
+    this.capture = null;
+    this.samples = [];
+    this.result = null;
+    this.condition = 'waiting';
+  }
+
+  get status() {
+    const complete = Boolean(this.result);
+    const requiredMs = this.config.debounceCalibrationMs;
+    const elapsedMs = complete ? requiredMs : this.capture?.elapsed ?? 0;
+    const validSamples = complete ? this.samples.at(-1).count : this.capture?.sizes.length ?? 0;
+    const progress = Math.min(1, validSamples / MIN_SAMPLES, elapsedMs / requiredMs);
+    return { step: this.step, total: STEPS.length, validSamples, requiredSamples: MIN_SAMPLES,
+      elapsedMs, requiredMs, progress, condition: this.condition, message: messages[this.condition], complete };
+  }
+
+  reject(condition, now) {
+    if (this.capture) {
+      if (now - this.capture.lastAt > MAX_PAUSE_MS) this.capture = null;
+      else this.capture.paused = true;
+    }
+    this.condition = condition;
+    return null;
+  }
 
   update(hands, aspect, now) {
     if (this.result) return this.result;
-    const hand = hands.length === 1 ? hands[0] : null;
-    const info = handGeometry(hand, aspect, this.config);
-    const expected = this.step < 2 ? 'flex,flex,flex,flex,flex' : 'flex,ext,flex,flex,flex';
-    if (!info || !['Left','Right'].includes(hand.label) || !(hand.score >= this.config.handednessScore) ||
-        info.posture.join(',') !== expected || (this.step >= 2 && hand.label !== this.samples[0].label) ||
-        (this.step === 1 && hand.label === this.samples[0].label)) {
-      this.capture = null;
-      return null;
+    if (hands.length === 0) return this.reject('out-of-frame', now);
+    if (hands.length > 1) return this.reject('one-hand', now);
+    const [hand] = hands;
+    const { info, reason } = inspectHandGeometry(hand, aspect, this.config);
+    if (!info) return this.reject(reason === 'out-of-frame' ? reason : 'landmarks', now);
+    if (hand.landmarks.some(({ x, y }) => x < -FRAME_MARGIN || x > 1 + FRAME_MARGIN ||
+        y < -FRAME_MARGIN || y > 1 + FRAME_MARGIN)) return this.reject('out-of-frame', now);
+
+    const { label, score } = hand;
+    if (!['Left', 'Right'].includes(label) || !Number.isFinite(score) || score < this.config.handednessScore) {
+      return this.reject('handedness', now);
     }
+    const right = this.samples[0]?.label;
+    if ((this.step === 1 && label === right) || (this.step >= 2 && label !== right)) {
+      return this.reject('wrong-hand', now);
+    }
+
+    const pointing = this.step >= 2;
+    if (!pointing && !closedPose(info.fingers)) return this.reject('fist', now);
+    if (pointing && !pointingPose(info.fingers)) return this.reject('index', now);
     const direction = info.direction;
-    if ((this.step === 2 && (direction === null || angularDistance(direction, 0) > 32)) ||
-        (this.step === 3 && (direction === null || Math.min(angularDistance(direction, 90),
-          angularDistance(direction, 270)) > 34))) {
-      this.capture = null;
-      return null;
+    if ((this.step === 2 && (direction === null || angularDistance(direction, 0) > 34)) ||
+        (this.step === 3 && (direction === null ||
+          Math.min(angularDistance(direction, 90), angularDistance(direction, 270)) > 38))) {
+      return this.reject('direction', now);
     }
-    if (!this.capture) this.capture = { since: now, sizes: [], angles: [], first: direction, label: hand.label };
+
+    if (this.capture && now - this.capture.lastAt > MAX_PAUSE_MS) this.capture = null;
+    if (this.capture?.label !== undefined && this.capture.label !== label) {
+      return this.reject('wrong-hand', now);
+    }
+    const axis = this.step === 3 && angularDistance(direction, 270) < angularDistance(direction, 90) ? 270
+      : this.step === 3 ? 90 : 0;
+    const deviation = pointing ? signed(direction - axis) : null;
+    if (pointing && this.capture && (this.capture.axis !== axis ||
+        Math.abs(deviation - median(this.capture.angles)) > MAX_DRIFT)) return this.reject('hold', now);
+
+    if (!this.capture) this.capture = { label, axis, elapsed: 0, sizes: [], angles: [], lastAt: now, paused: false };
     const sample = this.capture;
-    if (sample.label !== hand.label || (this.step >= 2 && angularDistance(sample.first, direction) > 12)) {
-      this.capture = null;
-      return null;
-    }
+    if (sample.sizes.length > 0 && now <= sample.lastAt) return null;
+    if (!sample.paused) sample.elapsed += now - sample.lastAt;
+    sample.paused = false;
+    sample.lastAt = now;
     sample.sizes.push(info.imagePalm);
-    if (this.step >= 2) sample.angles.push(direction);
-    if (now - sample.since < this.config.debounceCalibrationMs || sample.sizes.length < 4) return null;
-    const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
-    const signedUp = value => value > 180 ? value - 360 : value;
-    this.samples.push({ label: hand.label, palm: median(sample.sizes),
-      direction: this.step === 2 ? median(sample.angles.map(signedUp)) : median(sample.angles) });
+    if (pointing) sample.angles.push(deviation);
+    if (sample.sizes.length > MAX_SAMPLES) {
+      sample.sizes.shift();
+      if (pointing) sample.angles.shift();
+    }
+    this.condition = sample.sizes.length === 1 ? 'hold' : 'capturing';
+    if (sample.elapsed < this.config.debounceCalibrationMs || sample.sizes.length < MIN_SAMPLES) return null;
+
+    this.samples.push({ label, palm: median(sample.sizes), count: sample.sizes.length,
+      deviation: pointing ? median(sample.angles) : null, axis });
     this.capture = null;
     this.step++;
+    this.condition = 'waiting';
     if (this.step < STEPS.length) return null;
-    const [right, left, up, across] = this.samples;
-    const invert = angularDistance(across.direction, 270) < angularDistance(across.direction, 90);
-    this.result = { labels: { [right.label]: 'Right', [left.label]: 'Left' },
-      palms: { Right: right.palm, Left: left.palm }, axisSign: invert ? 1 : -1,
-      angleOffset: Math.max(-12, Math.min(12, up.direction * (invert ? -1 : 1))) };
+
+    const [rightFist, leftFist, up, across] = this.samples;
+    const inverted = across.axis === 270;
+    const offset = up.deviation * (inverted ? -1 : 1);
+    this.result = {
+      labels: { [rightFist.label]: 'Right', [leftFist.label]: 'Left' },
+      palms: { Right: rightFist.palm, Left: leftFist.palm },
+      axisSign: inverted ? 1 : -1,
+      angleOffset: Math.max(-MAX_TILT, Math.min(MAX_TILT, offset)),
+    };
+    this.condition = 'complete';
     return this.result;
   }
 }

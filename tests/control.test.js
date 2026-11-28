@@ -74,6 +74,16 @@ test('pulsaciones repetidas de STOP después de un HTTP rápido no generan ráfa
   assert.deepEqual(sends,[0]);
 });
 
+test('un fotograma ambiguo entre ambos puños no reemite el mismo DETENER', () => {
+  const {controller:c,sends,notices} = setup({local:true});
+  fists(c,0);
+  c.update(gesture('ambiguous'),300);
+  fists(c,350);
+  assert.deepEqual(sends,[]);
+  assert.equal(notices.filter(n => n.phase === 'local' && n.code === 0).length,1);
+  assert.deepEqual(c.gestureStatus(350),{candidate:null,stable:0,elapsedMs:0});
+});
+
 test('modo local reconoce las auxiliares y el STOP sin emitir POST', () => {
   const {controller:c,sends,notices} = setup({local:true});
   aux(c,64,0); aux(c,64,250); fists(c,300);

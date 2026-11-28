@@ -15,13 +15,43 @@ Entorno de esta ejecución: Windows, Node v24.22.0, Playwright 1.58.2 y Chrome 1
 | Flujo navegador | Chrome con detector de prueba, Fetch y WebSocket dobles. | Calibración, 42 landmarks sintéticos, modo local, sesión, habilitación, parada y supervisión ante fallos. | Hubo 42 landmarks sintéticos, correlación compatible, tickets nuevos y rearme manual. Se verificó el desarme al cambiar revisión, detectar despacho inseguro, ocultar la página o perder red. | Aprobada con dobles | [Prueba integral aislada](../tests/browser.spec.js) |
 | Interfaz | Chrome 1440×950, 390×844, 844×390 y 320×640. | Sin desbordamiento. Acceso por Tab, foco visible y Esc con aviso de parada. | Los cuatro tamaños conservaron el ancho. El foco se encontró en el botón y Esc produjo el aviso de DETENER local. | Aprobada en Chrome | [Pruebas responsivas](../tests/browser.spec.js) |
 | Privacidad y secretos | Revisar fuentes propias y observar red/almacenamiento durante la prueba. | Cámara en memoria, recursos locales, sesión fuera de almacenamiento persistente. | La prueba de cámara en localhost no hizo solicitudes externas. Sesión y clave ficticias no quedaron en almacenamiento de la página. Se revisaron los archivos para detectar secretos. | Aprobada en el alcance local | [Pruebas Chrome](../tests/browser.spec.js) · [Aplicación](../js/app.js) |
-| A · Cámara humana y lateralidad | Ejecutar el procedimiento A. | 21 puntos por mano visible en escritorio y confirmación de espejo. | Pendiente de operador. | Pendiente | Ficha A y capturas reales |
+| A · Cámara humana y lateralidad | Ejecutar el procedimiento A. | 21 puntos por mano visible en escritorio y confirmación de espejo. | El operador observó 21 puntos por mano y seguimiento estable antes de la corrección. Falta repetir el procedimiento con esta versión. | Parcial | Reporte del operador |
 | B · Catálogo efectivo y WSS independiente | Ejecutar B con comprador, unidad 1 y observador autorizado. | Un POST por transición permitida y evento correlacionable. 64 local. | Pendiente de AWS y fase autorizada. | Pendiente | Tabla B y eventos redactados |
 | C · Prioridad y parada | Ejecutar C con cambios de postura. | STOP oportuno, un envío por transición y estado claro. | Con cobertura sintética. Pendiente de manos humanas y ensayo remoto autorizado. | Pendiente | Cronología de C |
 | D · Errores reales observables | Ejecutar D con fallos aislados o navegador autorizado. | Desarme y rearme manual con alcance de STOP visible. | Dobles aprobados. Pendiente de operador. | Pendiente | Cronología de D |
 | E · HTTPS y dispositivos | Ejecutar E después de autorizar publicación. | Página estática HTTPS, permisos y ajuste de video en dispositivos reales. | Chrome local verificado. Pendiente de GitHub Pages y dispositivos reales. | Pendiente | Capturas y versiones de E |
 
-La corrida final registró **41 pruebas Node aprobadas** y **7 pruebas Playwright aprobadas**, sin fallos ni omisiones. Para reproducir, usar `npm.cmd ci`, `npm.cmd test` y `npm.cmd run test:browser -- --retries=0`. Detener el servidor local antes de la suite de Chrome.
+La implementación inicial `e277c26` registró **41 pruebas Node** y **7 pruebas Playwright** aprobadas, sin fallos ni omisiones. Para reproducir las pruebas actuales, usar `npm.cmd ci`, `npm.cmd test` y `npm.cmd run test:browser -- --retries=0`. Detener el servidor local antes de la suite de Chrome.
+
+## Corrección de calibración y gestos
+
+El operador confirmó cámara, detección de ambas manos, 21 landmarks por mano y seguimiento visual con cambios de posición y rotación. También reportó un bloqueo en el paso del puño izquierdo y dificultad para reconocer los gestos auxiliares. La verificación individual con cámara humana de los 13 comandos sigue pendiente.
+
+- Con el código inicial y un puño izquierdo sintético de 21 puntos con el pulgar al lado de los nudillos, el pulgar se clasificaba como extendido. La calibración requería que los cinco dedos devolvieran flexión exactamente en cada muestra. La versión corregida reconoce esa variante y la prueba sigue rechazando un pulgar claramente abierto.
+- Una caída breve de la puntuación de lateralidad eliminaba todas las muestras del paso. Se reprodujo que la versión inicial quedaba en el paso izquierdo después de una interrupción breve. La nueva captura conserva el avance durante interrupciones cortas y excluye el tiempo inválido. También se comprobó que la implementación anterior anclaba la dirección al primer fotograma y borraba la captura al superar 12°.
+- En ejemplos articulados, una flexión moderada de un dedo esperado como extendido bastaba para rechazar L, V, OK y palma abierta. Se reprodujo el cambio con sintéticos, sin conocer los fotogramas exactos que causaron el problema al operador.
+- Se corrigió la validación de arreglos con huecos. El anterior `Array.every` podía saltarse un índice ausente. También se evita volver a emitir DETENER por un fotograma ambiguo entre muestras consecutivas de ambos puños.
+- El ángulo interno anterior se calculaba como 180° menos el ángulo entre segmentos consecutivos. Se conservó esa convención. La inspección encontró que el detector usa el video original y que las transformaciones de espejo de video y canvas son de presentación. Los escenarios sintéticos de etiquetas invertidas, ejes invertidos y manos que cruzan posiciones comprueban que el código trata estas situaciones por separado. [Documentación del detector](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Web)
+
+| Regla | Inicial | Corregida |
+| --- | --- | --- |
+| Extensión de dedos largos | Ángulo mínimo de 151° y cuerda/cadena ≥0.86 | 137° y cuerda/cadena ≥0.86 |
+| Flexión de dedos largos | Ángulo ≤137° **o** cuerda/cadena <0.77 | Ángulo ≤115° con cuerda/cadena ≤0.89, o cuerda/cadena ≤0.78 con ángulo ≤145°. Admite retorno compacto de la punta hacia la palma y cierre desde la base. |
+| Pulgar | Regla de dedo largo y límites de cercanía a dos nudillos | Eje radial de palma, geometría articular y alcance respecto a dedo y nudillos. La extensión propia parte de 125° y cuerda/cadena ≥0.80, con alcance radial mínimo. Distingue recogido, apoyado, extendido, pinza y ambiguo. |
+| L, V y palma abierta | 45–135°, 14–85°, mínimo 27° | 38–142°, 11–85°, mínimo 24° |
+| Pinza OK | Hasta 0.20 longitudes de palma y postura flexionada del clasificador común | Hasta 0.22 longitudes de palma, curvatura en pulgar e índice y tres dedos largos extendidos |
+| Captura de calibración | 350 ms y cuatro muestras. Una válida interrumpida perdía toda la captura | 350 ms y cuatro muestras válidas. Tolera interrupciones de hasta 220 ms sin integrar el hueco. |
+| Calibración angular | 32° para arriba, 34° para lateral y deriva de 12° respecto al primer cuadro | 34° para arriba, 38° para lateral y deriva de 22° respecto a la mediana. Corrección de cero limitada a 12°. |
+| Control temporal y proyección | 250 ms para gesto, 200 ms para pérdida, conflicto o ambigüedad, histéresis 5°, proyección 0.24 palmas y 42 % | Se conservan los valores. |
+
+| Prueba | Procedimiento | Resultado esperado | Resultado observado | Estado | Evidencia |
+| --- | --- | --- | --- | --- | --- |
+| Regresiones anatómicas | Fixtures articulados con ruido, inclinación, escalas, proporciones y espejo | Puños, ocho direcciones y cuatro auxiliares. Rechazo de poses vecinas y ambiguas. | 21 casos nuevos de geometría y calibración aprobados. | Aprobada con sintéticos | [Regresiones](../tests/real-hand-regression.test.js) |
+| DETENER y muestra ambigua | Introducir un cuadro ambiguo durante ambos puños | Un único DETENER local, inmediato desde el primer reconocimiento. | Un solo DETENER registrado. | Aprobada con sintéticos | [Control](../tests/control.test.js) |
+| Diagnóstico | Chrome a 320 px, cámara de prueba y detector doble | Panel plegado al abrir, progreso y errores visibles, candidato preliminar sin envío y reporte textual copiable. | Probado con portapapeles y con selección de texto cuando el permiso se rechaza. | Aprobada con dobles | [Chrome](../tests/browser.spec.js) |
+| Revalidación con el operador | Recargar Chrome, repetir las cuatro poses y probar cada gesto en local | Puños naturales aceptados y gestos reproducibles. | Pendiente tras la corrección. | Pendiente | Reporte textual opcional del diagnóstico |
+
+La corrección se verificó con **63 pruebas Node** y **8 pruebas Playwright**, sin fallos ni omisiones. Las 22 pruebas Node nuevas cubren anatomía, calibración y el filtro de duplicados. La prueba Playwright nueva comprueba el diagnóstico y la previsualización local. La prueba de cámara de Chrome sigue usando video sintético con el detector real. No se ejecutaron ensayos productivos ni pruebas humanas nuevas.
 
 ## Procedimientos académicos A–E
 

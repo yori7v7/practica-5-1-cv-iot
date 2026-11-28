@@ -49,10 +49,27 @@
           <label class="form-check form-switch mirror"><input class="form-check-input" id="mirror" type="checkbox" checked> Vista espejo</label>
         </div>
         <p id="calibration-hint" class="hint" aria-live="polite">La calibración verifica las manos anatómicas y los ejes de control.</p>
+        <div id="calibration-capture" class="calibration-capture" hidden>
+          <label for="calibration-progress">Captura de la postura</label>
+          <progress id="calibration-progress" max="100" value="0"></progress>
+          <output id="calibration-samples" for="calibration-progress">0 muestras válidas</output>
+        </div>
         <div class="hand-strip">
           <div><i class="dot left"></i><strong>Izquierda anatómica</strong><span id="left-hand">Sin detección</span></div>
           <div><i class="dot right"></i><strong>Derecha anatómica</strong><span id="right-hand">Sin detección</span></div>
         </div>
+        <details class="diagnostics" id="diagnostics">
+          <summary>Diagnóstico de gestos</summary>
+          <p id="diag-summary" class="hint">Inicia la cámara para ver el diagnóstico.</p>
+          <div class="diagnostics-hands">
+            <section aria-labelledby="diag-left-title"><h3 id="diag-left-title">Mano izquierda</h3><dl id="diag-left"></dl></section>
+            <section aria-labelledby="diag-right-title"><h3 id="diag-right-title">Mano derecha</h3><dl id="diag-right"></dl></section>
+          </div>
+          <p id="diag-calibration" class="hint"></p>
+          <button class="btn outline" id="copy-diagnostic" type="button">Copiar diagnóstico</button>
+          <span id="diag-copy-status" class="hint" role="status"></span>
+          <textarea id="diag-copy-fallback" class="form-control" aria-label="Reporte de diagnóstico" readonly hidden></textarea>
+        </details>
       </section>
 
       <aside class="inspector" aria-labelledby="gesture-title">

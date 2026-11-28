@@ -18,10 +18,10 @@ npm.cmd start
 Abre **http://localhost:4173/practica-5-1-cv-iot/**. La carpeta ya incluye Bootstrap, el módulo JavaScript de MediaPipe, WASM y el modelo. Puedes iniciar el servidor con Node sin instalar dependencias npm. El navegador debe permitir cámara en localhost.
 
 1. Pulsa **Iniciar cámara**. Activa **Vista espejo** si prefieres una vista de selfie.
-2. Pulsa **Calibrar**. Muestra por separado el puño derecho y el izquierdo. Con la izquierda fuera del cuadro, apunta con el índice derecho hacia arriba y luego hacia tu derecha.
+2. Pulsa **Calibrar**. Muestra por separado el puño derecho y el izquierdo, con el pulgar relajado. Con la izquierda fuera del cuadro, apunta con el índice derecho hacia arriba y luego hacia tu derecha. La barra indica el avance y el mensaje indica qué corregir.
 3. Coloca ambas manos en el cuadro. Comprueba 21 landmarks por mano y la correspondencia entre anatomía, ángulo y comando.
 4. Prueba las direcciones con la izquierda cerrada y las funciones con la derecha cerrada. Pulsa **DETENER**, **Esc** o cierra ambos puños.
-5. Pulsa **Cerrar cámara** para liberar los tracks y el detector.
+5. Si una postura no se reconoce, abre **Diagnóstico de gestos** y pulsa **Copiar diagnóstico** mientras muestras la postura. Pulsa **Cerrar cámara** para liberar los tracks y el detector.
 
 En localhost, la sesión remota y el envío están deshabilitados. Los indicadores de API y RDS aparecen **Sin verificar**. La prueba real de cámara sigue el procedimiento A de la [matriz de pruebas](docs/pruebas.md).
 
@@ -48,7 +48,7 @@ practica-5-1-cv-iot/
 ├── index.html
 ├── css/styles.css
 ├── js/
-│   ├── app.js, config.js, ui.js
+│   ├── app.js, config.js, ui.js, diagnostics.js
 │   ├── camera.js, hand-tracker.js, calibration.js, gesture-engine.js
 │   └── command-controller.js, api-client.js, lab-session.js, ws-client.js, correlation.js
 ├── assets/
@@ -73,7 +73,7 @@ practica-5-1-cv-iot/
 | `js/command-controller.js` | Clase `CommandController`. Filtrado temporal, prioridad de parada, exclusión de solicitudes, invalidación tardía y rearme. |
 | `js/api-client.js`, `js/lab-session.js` | Clases `ApiClient` y `LabSession`. Contrato 4.3, identidad en memoria, catálogo, despacho y estado de servicios. |
 | `js/ws-client.js`, `js/correlation.js` | Clases `WsClient` y `Correlation`. Canal de recepción, deduplicación y posible coincidencia entre REST y eventos. |
-| `js/ui.js` | Clase `Ui`. Dibujo por mano, controles, estado visible, guía y consola limitada a 50 entradas. |
+| `js/ui.js`, `js/diagnostics.js` | Dibujo por mano, guía, consola limitada a 50 entradas y diagnóstico de postura, estabilidad y calibración. |
 | `scripts/serve.mjs` | Servidor estático en loopback con MIME de JavaScript, WASM y modelo. |
 | `tests/`, `playwright.config.js` | Node, Chrome, manos sintéticas y dobles de comunicación. |
 | `assets/vendor/`, `package.json`, `package-lock.json` | Recursos del navegador y versiones de desarrollo fijadas. |
@@ -104,7 +104,7 @@ El detector usa `FilesetResolver.forVisionTasks` y `HandLandmarker.createFromOpt
 | 17–20 | Meñique |
 
 - Se usa el vector `0→9` como eje de referencia de la palma. Su norma escala las distancias y permite comparar el tamaño aparente con la calibración. La geometría articular usa coordenadas mundiales cuando están completas. Si se necesitan coordenadas de imagen, `x` y `z` se corrigen con el aspecto del video.
-- Dos ángulos articulares y la relación entre cuerda y longitud de la cadena distinguen flexión y extensión. El pulgar sobre la palma admite proximidad a los nudillos en un puño normal. La letra L y la V usan separación angular. OK combina los dedos flexionados con distancia `4–8 / |0–9|`.
+- Dos ángulos articulares, la relación entre cuerda y longitud de la cadena, y el retorno de la punta hacia la palma distinguen flexión, extensión y posturas intermedias. Para el pulgar se calcula un eje radial a partir de la palma. La salida del pulgar por ese lado, su curvatura y su proximidad a los nudillos del índice distinguen un pulgar extendido, recogido o apoyado sobre el puño. La letra L y la V usan separación angular. OK exige proximidad `4–8 / |0–9|`, curvatura de índice y pulgar, y los otros tres dedos extendidos.
 - La proyección visual del índice derecho suma `5→6`, `6→7` y `7→8`. Calcula el ángulo en sentido horario mediante `atan2(x, -y)` tras corregir el eje horizontal y la referencia angular. El video usa el cuadro original para MediaPipe y el canvas transforma sólo la representación. Cambiar el espejo visual conserva el sentido anatómico calibrado.
 - Los 21 landmarks de cada mano se dibujan sobre el rectángulo visible del video. Una mano sin lateralidad confiable se dibuja en gris y queda fuera de la clasificación. Los colores de manos válidas son turquesa para izquierda y rosa para derecha. La puntuación de MediaPipe se usa para descartar lateralidad dudosa y describe esa clasificación, con umbral 0.65.
 - Se descartan landmarks incompletos, coordenadas no finitas, segmentos degenerados, diferencias de escala excesivas, posturas indefinidas y proyección insuficiente del índice. La amplitud real de rotación, vista frontal, iluminación y distancia se validarán con manos humanas.
@@ -129,9 +129,13 @@ El detector usa `FilesetResolver.forVisionTasks` y `HandLandmarker.createFromOpt
 | Izquierda, palma abierta inequívoca | — | DEMO_ORIGINAL | 64 |
 | Izquierda, OK con puntas de índice y pulgar unidas | — | CLAXON | 128 |
 
-Cada sector cubre 45°, con límites nominales de ±22.5°. La histéresis amplía **5°** el sector previamente estable. Los valores iniciales de geometría y tiempo se editan en `js/config.js`. La pinza admite **0.20** longitudes de palma. La proyección del índice exige al menos **0.24** longitudes de palma y un **42 %** de la norma 3D de su vector en el plano visual. L requiere una apertura de **45–135°**, V de **14–85°** y palma abierta una separación pulgar–índice de al menos **27°**. La extensión inicial requiere ángulos internos ≥ **151°** y cuerda/cadena ≥ **0.86**. La flexión requiere un ángulo ≤ **137°** o cuerda/cadena < **0.77**, con tolerancia anatómica adicional para el pulgar.
+Cada sector cubre 45°, con límites nominales de ±22.5°. La histéresis amplía **5°** el sector previamente estable. La proyección del índice exige al menos **0.24** longitudes de palma y un **42 %** de la norma 3D de su vector en el plano visual. L admite **38–142°** y V **11–85°**. La palma abierta requiere al menos **24°** de separación pulgar–índice. OK admite hasta **0.22** longitudes de palma, con ambos dedos curvados. La extensión de los dedos largos exige ángulos internos ≥ **137°** y cuerda/cadena ≥ **0.86**. Para flexión se combinan ángulo y cuerda/cadena, con una regla adicional de retorno compacto a la palma. La región intermedia se conserva como ambigua. [Configuración geométrica](js/config.js) · [Motor de gestos](js/gesture-engine.js)
 
-La calibración mantiene cada pose **350 ms** con al menos cuatro muestras, estima el tamaño de palma y corrige el cero angular hasta **12°**. Una calibración vale durante la captura actual. Los umbrales son puntos de partida comprobados con sintéticos. Su precisión con manos humanas está pendiente.
+La calibración comprueba la calidad y el encuadre de los landmarks, la lateralidad y métricas propias de puño e índice. Cada postura acumula **350 ms** de muestras válidas y requiere al menos cuatro. Una interrupción de hasta **220 ms** conserva el progreso sin sumar tiempo por el hueco. La dirección se evalúa alrededor de la mediana de la captura y la corrección de cero se limita a **12°**. La primera muestra asocia la etiqueta observada con la mano anatómica indicada. Los pasos siguientes comprueban esa asignación, incluso cuando la cámara produce etiquetas invertidas. **Repetir calibración** reinicia los pasos. Durante la captura se pueden ver candidatos de forma preliminar en local. El envío remoto requiere una calibración completa en la captura actual.
+
+El panel **Diagnóstico de gestos** empieza plegado. Muestra la etiqueta y puntuación de lateralidad, postura de cada dedo, candidato, gesto estable, rechazo y tiempo de estabilidad operativo. También muestra proyección, ángulo y sector para el índice derecho, separaciones y pinza para la izquierda, y el estado de los cuatro pasos. **Copiar diagnóstico** prepara texto con los indicadores de visión. Si el navegador bloquea el portapapeles, el mismo texto queda seleccionado para copiarlo manualmente. El reporte excluye landmarks crudos, medios y datos de conexión.
+
+Los cambios frente a la versión inicial, sus regresiones y el procedimiento para repetir la prueba con manos humanas están en la [matriz de pruebas](docs/pruebas.md#corrección-de-calibración-y-gestos).
 
 ## Estados y parada
 

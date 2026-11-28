@@ -1,8 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { hand, FIST, INDEX } from './hands.js';
+import { hand, naturalHand, FIST, INDEX } from './hands.js';
 
 const path = '/practica-5-1-cv-iot/';
+const trackerDouble = `export class HandTracker {
+  constructor(options){this.options=options}
+  async start(){window.pushHands=this.options.onFrame;return true}
+  stop(){delete window.pushHands}
+}`;
 for (const [name,width,height] of [['escritorio',1440,950],['móvil vertical',390,844],['móvil horizontal',844,390],['móvil estrecho',320,640]]) {
   test(name + ' conserva diseño, foco y STOP accesible', async ({page}) => {
     await page.setViewportSize({width,height});
@@ -69,6 +74,83 @@ test('permisos de cámara denegados se muestran y permiten reintento', async ({p
   await expect(page.locator('#start-camera')).toBeEnabled();
 });
 
+test('diagnóstico local plegado, captura guiada, previsualización y copia privada', async ({page}) => {
+  const transferred = [];
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== 'localhost') { transferred.push(url.href); return route.abort(); }
+    return url.pathname.endsWith('/js/hand-tracker.js')
+      ? route.fulfill({ contentType:'text/javascript', body:trackerDouble }) : route.continue();
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: async text => {
+      if (window.rejectClipboard) throw new Error('fixture');
+      window.copiedDiagnostic = text;
+    } });
+  });
+  await page.setViewportSize({width:320,height:680});
+  await page.goto(path);
+  await expect(page.locator('#diagnostics')).toHaveJSProperty('open', false);
+  await expect(page.locator('#copy-diagnostic')).toBeHidden();
+  await page.locator('#diagnostics summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#copy-diagnostic')).toBeVisible();
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth / v.videoHeight);
+  const feed = (hands, times) => page.evaluate(({ hands, times, aspect }) =>
+    times.forEach(now => window.pushHands(hands, aspect, now)), { hands, times, aspect });
+  await page.locator('#calibrate').click();
+  await expect(page.locator('#calibration-hint')).toContainText('1 de 4');
+  await feed([], [1]);
+  await expect(page.locator('#calibration-hint')).toContainText('fuera del encuadre');
+  const right = hand('Right', FIST, { aspect });
+  const left = naturalHand('Left', FIST, { aspect, thumbType:'radial' });
+  await feed([right], [20,120,220]);
+  await expect.poll(() => page.locator('#calibration-progress').evaluate(n => n.value)).toBeGreaterThan(0);
+  await expect(page.locator('#calibration-samples')).toContainText('muestras válidas');
+  await feed([right], [370]);
+  await expect(page.locator('#calibration-hint')).toContainText('2 de 4');
+  await feed([right], [500]);
+  await expect(page.locator('#calibration-hint')).toContainText('Mano incorrecta detectada');
+  await feed([hand('Left','EEFFF',{aspect})], [650]);
+  await expect(page.locator('#candidate')).toHaveText('LUCES (previsualización)');
+  await expect(page.locator('#stable')).toHaveText('—');
+  await expect(page.locator('#enable')).toBeDisabled();
+  await feed([left], [750,850,950,1100]);
+  await expect(page.locator('#calibration-hint')).toContainText('3 de 4');
+  await feed([hand('Right', INDEX, { aspect })], [1200,1300,1400,1550]);
+  const across = hand('Right', INDEX, { aspect, direction:90 });
+  await feed([across], [1650,1750,1850,2000]);
+  await expect(page.locator('#calibration-hint')).toContainText('Calibración válida');
+  await expect(page.locator('#calibration-capture')).toBeHidden();
+  await feed([across,left], [2200,2325,2450]);
+  await expect(page.locator('#diag-right')).toContainText('DERECHA');
+  await expect(page.locator('#diag-right')).toContainText('250 ms');
+  await expect(page.locator('#diag-left')).toContainText('Puntuación de lateralidad');
+  await expect(page.locator('#diag-calibration')).toHaveText('Calibración completada.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.locator('#password').fill('FIXTURE-PRIVADO-456');
+  await page.locator('#copy-diagnostic').click();
+  await expect(page.locator('#diag-copy-status')).toHaveText('Diagnóstico copiado.');
+  const report = await page.evaluate(() => window.copiedDiagnostic);
+  expect(report).toContain('Distancia pulgar–índice / palma');
+  expect(report).toContain('Longitud proyectada / palma');
+  expect(report).not.toMatch(/FIXTURE-PRIVADO|Bearer|Authorization|landmarks\s*=|https:\/\//i);
+  await page.evaluate(() => { window.rejectClipboard = true; });
+  await page.locator('#copy-diagnostic').click();
+  await expect(page.locator('#diag-copy-fallback')).toBeFocused();
+  await expect(page.locator('#diag-copy-fallback')).toHaveValue(report);
+  await feed([right,left], [2650]);
+  await expect(page.locator('#diag-left')).toContainText('0 ms · DETENER inmediato');
+  await page.locator('#calibrate').click();
+  await expect(page.locator('#calibration-hint')).toContainText('1 de 4');
+  await expect(page.locator('#calibration-progress')).toHaveJSProperty('value', 0);
+  await page.locator('#close-camera').click();
+  await expect(page.locator('#diag-summary')).toContainText('Inicia la cámara');
+  expect(transferred).toEqual([]);
+});
+
 test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
   const origin='https://yori7v7.github.io';
   const boundary=[];
@@ -79,11 +161,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
     const type=file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css'
       : file.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
     if (file==='js/hand-tracker.js') {
-      return route.fulfill({contentType:type,body:`export class HandTracker {
-        constructor(options){this.options=options}
-        async start(){window.pushHands=this.options.onFrame;return true}
-        stop(){delete window.pushHands}
-      }`});
+      return route.fulfill({contentType:type,body:trackerDouble});
     }
     return route.fulfill({contentType:type,body:await readFile(new URL('../'+file,import.meta.url))});
   });
