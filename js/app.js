@@ -7,6 +7,8 @@ import { CommandController } from './command-controller.js';
 import { Correlation } from './correlation.js';
 import { Diagnostics } from './diagnostics.js';
 import { LabSession } from './lab-session.js';
+import { ArmingWindow } from './arming-window.js';
+import { safeDispatch } from './api-client.js';
 import { Ui, label } from './ui.js';
 
 const ui = new Ui();
@@ -29,11 +31,15 @@ let strictLightAt = null;
 let previousDirection = null;
 let previousRightPreview = null;
 let reading = null;
+let armWindow = null;
+let armTimer;
+let armFeedback = '';
 
 const lab = new LabSession({
   enabled: pageAllowed,
   onChange: refreshUi,
   onFault: reason => {
+    cancelArming(reason);
     if (!lab.session) {
       hardwareOff = false;
       ui.get('hardware').checked = false;
@@ -108,6 +114,7 @@ const tracker = new HandTracker({
     if (result.code !== 16) strictLightAt = null;
     else if (result.evidence !== 'compatible') strictLightAt = now;
     if (stalledSince !== undefined) result.since = stalledSince;
+    armWindow?.record(result.kind, now, stalledSince);
     lastFrame = hands;
     lastAnalysis = result;
     if (calibrating) {
@@ -163,8 +170,6 @@ function renderCandidate() {
   ui.text('candidate', lastAnalysis?.evidence === 'compatible' ? candidate + ' · compatible' : candidate);
 }
 
-const canArmFromGesture = () => lastAnalysis?.evidence !== 'compatible' &&
-  ['direction','auxiliary','stop'].includes(lastAnalysis?.kind);
 function renderOperation() {
   const result = lastAnalysis;
   const code = result?.rightCode ?? null;
@@ -190,14 +195,94 @@ function renderOperation() {
   }
   ui.renderCompass(code, confirmedDirection, result?.kind === 'stop');
   ui.text('combined-state', status);
-  ui.get('enable').disabled = !canArmFromGesture() || !access().operate || !!lastControl?.remote || !!lastControl?.busy;
   return status;
+}
+
+function armingBlocker() {
+  if (!pageAllowed) return 'Abre la aplicación en GitHub Pages.';
+  if (lastControl?.remote || lastControl?.busy) return 'Hay una operación remota en curso.';
+  if (access().operate) return '';
+  if (document.hidden) return 'La página dejó de estar visible.';
+  if (!navigator.onLine) return 'Se perdió la conexión de red.';
+  if (lab.closing || (lab.session && Date.parse(lab.session.vence) <= Date.now())) {
+    return 'La sesión se está cerrando o caducó.';
+  }
+  if (lab.session?.rol !== 'usuario' || lab.busy) return 'Se requiere una sesión de comprador válida.';
+  if (lab.api !== 'Disponible') return 'API no disponible.';
+  if (lab.ws !== 'Disponible') return 'Canal WSS desconectado.';
+  if (cameraState !== 'Disponible') return 'La cámara dejó de estar disponible.';
+  if (!calibration || calibrating) return 'Se requiere una calibración válida.';
+  if (!hardwareOff) return 'Confirma que todo el hardware está desconectado.';
+  if (lab.unit?.id_vehiculo !== TEST_VEHICLE || !lab.unit.activo) return 'La unidad 1 debe estar activa y autorizada.';
+  if (!safeDispatch(lab.dispatch, lab.checkedAt, Date.now())) {
+    return !lab.checkedAt || Date.now() - lab.checkedAt > CONFIG.dispatchFreshMs
+      ? 'El despacho está desactualizado.' : 'El despacho dejó de ser seguro.';
+  }
+  return 'El catálogo de comandos debe estar vigente e incluir DETENER.';
+}
+
+function renderRemoteControls(blocker = armingBlocker()) {
+  const remote = !!lastControl?.remote;
+  const preparing = armWindow !== null;
+  const connectionError = pageAllowed && (lab.api === 'No disponible' || !navigator.onLine ||
+    (lab.unit?.activo && ['Desconectado','Reconectando','Error'].includes(lab.ws)));
+  ui.text('mode', preparing ? 'Preparando envío' : remote ? 'Envío remoto habilitado' :
+    connectionError ? 'Error de conexión' : armFeedback || lastControl?.state === 'ERROR'
+      ? 'Envío deshabilitado' : 'Modo local');
+  ui.text('arm-feedback', armFeedback);
+  ui.get('enable').hidden = preparing || remote;
+  ui.get('enable').disabled = preparing || remote || !!blocker;
+  ui.get('disable').hidden = !remote;
+  ui.get('disable').disabled = !remote;
+  ui.get('cancel-arm').hidden = !preparing;
+  ui.get('arm-countdown').hidden = !preparing;
+}
+
+function clearArming() {
+  clearTimeout(armTimer);
+  armWindow = null;
+  return document.activeElement === ui.get('cancel-arm');
+}
+
+function restoreArmingFocus() {
+  const target = lastControl?.remote ? 'disable' : ui.get('enable').disabled ? 'mode' : 'enable';
+  ui.get(target).focus({ preventScroll:true });
+}
+
+function cancelArming(reason) {
+  if (!armWindow) return;
+  const restoreFocus = clearArming();
+  armFeedback = 'Preparación cancelada. ' + reason;
+  renderRemoteControls();
+  if (restoreFocus) restoreArmingFocus();
+}
+
+function tickArming() {
+  if (!armWindow) return;
+  const blocker = armingBlocker();
+  if (blocker) { cancelArming(blocker); return; }
+  const now = performance.now();
+  const remaining = armWindow.remaining(now);
+  if (remaining > 0) {
+    ui.text('arm-time', Math.ceil(remaining / 1000) + ' s');
+    ui.get('arm-progress').value = CONFIG.armingMs - remaining;
+    armTimer = setTimeout(tickArming, Math.min(50, remaining));
+    return;
+  }
+  if (!armWindow.hasRecentFists(now)) {
+    cancelArming('Mantén ambos puños visibles durante los últimos 250 ms.');
+    return;
+  }
+  const restoreFocus = clearArming();
+  if (controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
+  else armFeedback = 'Preparación cancelada. Cambió una condición de habilitación.';
+  renderRemoteControls();
+  if (restoreFocus) restoreArmingFocus();
 }
 
 function refreshUi() {
   const { state = 'DESARMADO', remote, stable, busy } = lastControl ?? {};
   ui.text('security-state', state);
-  ui.text('mode', remote ? 'Envío remoto habilitado' : 'Modo local');
   renderCandidate();
   ui.text('stable', label(stable));
   ui.service('camera-state', cameraState);
@@ -218,7 +303,9 @@ function refreshUi() {
   ui.get('sign-in').disabled = !pageAllowed || !!lab.session || !!lab.busy;
   ui.get('sign-out').disabled = !lab.session || !!lab.closing;
   renderOperation();
-  ui.get('disable').disabled = !remote;
+  const blocker = armingBlocker();
+  if (armWindow && blocker) cancelArming(blocker);
+  else renderRemoteControls(blocker);
   ui.get('close-camera').disabled = !['Disponible','Iniciando'].includes(cameraState);
   ui.get('start-camera').disabled = ['Disponible','Iniciando'].includes(cameraState);
   ui.get('calibrate').disabled = cameraState !== 'Disponible';
@@ -286,6 +373,7 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
   delete video.dataset.live;
   ui.get('standby').hidden = false;
   cameraState = error ? 'Error' : 'Desconectado';
+  cancelArming(reason);
   calibration = null;
   calibrating = false;
   lastFrame = [];
@@ -303,6 +391,7 @@ function closeCamera(reason = 'Cámara cerrada.', error = false) {
 ui.get('start-camera').addEventListener('click', startCamera);
 ui.get('close-camera').addEventListener('click', () => closeCamera());
 function startCalibration() {
+  cancelArming('Se invalidó la calibración.');
   controller.disable();
   controller.start();
   calibration = null;
@@ -344,17 +433,38 @@ ui.get('source-mirror').addEventListener('change', () => {
   else calibration = null;
   applyMirror();
 });
-ui.get('stop').addEventListener('click', () => controller.stop());
+ui.get('stop').addEventListener('click', () => {
+  cancelArming('Se pulsó DETENER.');
+  controller.stop();
+});
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.repeat) { event.preventDefault(); controller.stop('DETENER por teclado.'); }
+  if (event.key === 'Escape' && !event.repeat) {
+    event.preventDefault();
+    cancelArming('Se pulsó Esc.');
+    controller.stop('DETENER por teclado.');
+  }
 });
 ui.get('enable').addEventListener('click', () => {
-  if (canArmFromGesture() && controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
+  if (armWindow || armingBlocker()) return;
+  armFeedback = '';
+  armWindow = new ArmingWindow(performance.now());
+  ui.get('arm-progress').max = CONFIG.armingMs;
+  renderRemoteControls();
+  ui.get('cancel-arm').focus({ preventScroll:true });
+  tickArming();
 });
-ui.get('disable').addEventListener('click', () => controller.disable());
+ui.get('cancel-arm').addEventListener('click', () => cancelArming('El operador canceló la cuenta regresiva.'));
+ui.get('disable').addEventListener('click', () => {
+  armFeedback = 'El operador deshabilitó el envío.';
+  controller.disable();
+  restoreArmingFocus();
+});
 ui.get('hardware').addEventListener('change', event => {
   hardwareOff = event.target.checked;
-  if (!hardwareOff) controller.fail('Confirmación de hardware retirada.');
+  if (!hardwareOff) {
+    cancelArming('Confirmación de hardware retirada.');
+    controller.fail('Confirmación de hardware retirada.');
+  }
   refreshUi();
 });
 ui.get('login').addEventListener('submit', async event => {
@@ -366,6 +476,7 @@ ui.get('login').addEventListener('submit', async event => {
   await operation;
 });
 ui.get('sign-out').addEventListener('click', async () => {
+  cancelArming('Se cerró la sesión.');
   try {
     await lab.logout(async () => { controller.disable(); await controller.settled(); });
   } catch { ui.log('Revocación HTTP sin confirmar. La sesión local se retiró.', true); }
@@ -373,6 +484,7 @@ ui.get('sign-out').addEventListener('click', async () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    cancelArming('La página dejó de estar visible.');
     diagnostics.cancelCapture();
     controller.fail('Página oculta.');
   } else { lab.expiry(); void lab.refreshDispatch(); }

@@ -158,6 +158,8 @@ El modo remoto exige comprador, unidad 1 autorizada y activa, catálogo efectivo
 
 En modo remoto `DEMO_ORIGINAL` se reconoce y se muestra como no disponible. Si hay un desplazamiento previo, se solicita DETENER por el canal permitido. El código 64 queda bloqueado en el controlador y en el cliente HTTP, incluso si aparece en un catálogo. Las DEMOS programadas quedan fuera de esta actividad.
 
+El panel fijo muestra el estado remoto y reúne **Habilitar envío**, **Cancelar** y **Deshabilitar envío**. Cuando los requisitos operativos están satisfechos, pulsa **Habilitar envío** y coloca ambos puños antes de que termine la cuenta de **5 s**. El envío permanece deshabilitado durante la cuenta. Al vencer, se vuelven a verificar los requisitos y se exigen **250 ms** de ambos puños en fotogramas nuevos y recientes. Si falta una condición, el panel muestra el motivo y exige una nueva acción manual. **Esc** y **DETENER** cancelan la preparación y mantienen su función de parada. El primer desplazamiento tras armar necesita una transición nueva de 250 ms.
+
 ## REST y WSS de 4.3
 
 Base `https://100-30-4-62.nip.io`. La [auditoría original](auditoria-contratos-5.1.md) describe los commits y las fuentes del contrato. La documentación del servicio incluye [Swagger](https://100-30-4-62.nip.io/docs) y [OpenAPI](https://100-30-4-62.nip.io/openapi.json).

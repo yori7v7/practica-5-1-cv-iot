@@ -575,12 +575,18 @@ test('salud informa red, timeout, HTTP, JSON, contrato y RDS por separado', asyn
   expect(boundary).toEqual([]);
 });
 
-test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
-  const boundary=[];
+async function readyPlatformLab(page, boundary) {
   await servePlatformFixture(page, boundary);
+  await page.clock.install();
   await page.addInitScript(()=>{
-    const fixture={requests:[], sockets:[], revision:'705,921', dispatch:'sin_dispositivo', issued:0};
+    const fixture={requests:[], sockets:[], revision:'705,921', dispatch:'sin_dispositivo', issued:0,
+      failHealth:false, wallShift:0, armClickedAt:0};
     window.fixture=fixture;
+    const now=Date.now.bind(Date);
+    Date.now=()=>now()+fixture.wallShift;
+    document.addEventListener('click',event=>{
+      if(event.target.closest('#enable')) fixture.armClickedAt=performance.now();
+    },true);
     const ticket=()=>String(++fixture.issued).padStart(43,'z');
     const token='x'.repeat(43);
     const time='2026-11-27T01:02:03.123456';
@@ -598,7 +604,8 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
     window.fetch=async (url,options)=>{
       const p=new URL(url).pathname;
       fixture.requests.push({path:p,method:options.method,body:p.endsWith('/movimientos') ? options.body : undefined});
-      if(p==='/')return Response.json({status:'ok',service:'Doble',environment:'development'});
+      if(p==='/')return fixture.failHealth ? new Response(null,{status:503}) :
+        Response.json({status:'ok',service:'Doble',environment:'development'});
       if(p==='/health/database')return Response.json({status:'ok',database:'available'});
       if(p==='/plataforma/sesion'&&options.method==='POST'){
         return Response.json({token,id:7,rol:'usuario',nombre:'Cuenta ficticia',vehiculo:null,
@@ -627,18 +634,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
     };
   });
   await page.goto(platformOrigin+path);
-  await page.locator('#start-camera').click();
-  await expect(page.locator('#camera-state')).toHaveText('Disponible');
-  const aspect=await page.locator('#video').evaluate(v=>v.videoWidth/v.videoHeight);
-  const opts={aspect};
-  const feed = (hands,times) => page.evaluate(({hands,times,aspect})=>times.forEach(now=>window.pushHands(hands,aspect,now)),{hands,times,aspect});
-  await page.locator('#calibrate').click();
-  const right=hand('Right',FIST,opts), left=hand('Left',FIST,opts);
-  const up=hand('Right',INDEX,opts), across=hand('Right',INDEX,{aspect,direction:90});
-  for(const [index,shape] of [right,left,up,across].entries()){
-    await feed([shape],[0,100,200,350].map(t=>t+index*500));
-  }
-  await expect(page.locator('#calibration-hint')).toContainText('Calibración válida');
+  const {left,right,across,aspect,feed}=await calibratePlatformCamera(page);
   await feed([across,left],[2000,2250]);
   await expect(page.locator('#count')).toHaveText('42 / 42 landmarks');
   await expect(page.locator('#stable')).toHaveText('DERECHA');
@@ -646,18 +642,216 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
   await page.locator('#email').fill('ejemplo@example.invalid');
   await page.locator('#password').fill('SOLO-FIXTURE');
   await page.locator('#sign-in').click();
+  await page.clock.runFor(50);
   await expect(page.locator('#password')).toHaveValue('');
   await expect(page.locator('#wss-state')).toHaveText('Disponible');
   await expect(page.locator('#auth-status')).toHaveText('Sesión iniciada correctamente.');
   await expect(page.locator('#ws-event')).toContainText('Estado inicial');
+  return {left,right,across,aspect,feed};
+}
+
+async function calibratePlatformCamera(page) {
+  if (await page.locator('#start-camera').isEnabled()) await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect=await page.locator('#video').evaluate(v=>v.videoWidth/v.videoHeight);
+  const feed=(hands,times)=>page.evaluate(({hands,times,aspect})=>
+    times.forEach(now=>window.pushHands(hands,aspect,now)),{hands,times,aspect});
+  const right=hand('Right',FIST,{aspect}), left=hand('Left',FIST,{aspect});
+  const up=hand('Right',INDEX,{aspect}), across=hand('Right',INDEX,{aspect,direction:90});
+  await page.locator('#calibrate').click();
+  for(const [index,shape] of [right,left,up,across].entries()) {
+    await feed([shape],[0,100,200,350].map(t=>t+index*500));
+  }
+  await expect(page.locator('#calibration-hint')).toContainText('Calibración válida');
+  return {left,right,across,aspect,feed};
+}
+
+async function recordForArming(page, hands, aspect, {start=4250,end=4950,stalled=false,frozen=false}={}) {
+  await page.evaluate(({hands,aspect,start,end,stalled,frozen})=>{
+    const clickedAt=window.fixture.armClickedAt;
+    for(let time=start;time<=end;time+=50) {
+      setTimeout(()=>{
+        const now=performance.now();
+        window.pushHands(hands,aspect,frozen ? clickedAt+start : now,stalled ? now-70 : undefined);
+      },Math.max(0,clickedAt+time-performance.now()));
+    }
+  },{hands,aspect,start,end,stalled,frozen});
+}
+
+async function armWithFists(page, fists, aspect) {
+  await page.locator('#enable').click();
+  await recordForArming(page,fists,aspect);
+  await page.clock.runFor(5000);
+  await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+}
+
+test('el panel permanece accesible en móvil y sólo envía tras armar con fotogramas nuevos', async ({page}) => {
+  await page.setViewportSize({width:390,height:720});
+  const boundary=[];
+  const {left,right,across,aspect,feed}=await readyPlatformLab(page,boundary);
+  await page.locator('#hardware').check();
+  await feed([], [2280]);
+  await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+  const scrollBefore=await page.evaluate(()=>window.scrollY);
+  expect(scrollBefore).toBeGreaterThan(0);
+  const enable=page.locator('#enable'), panel=page.locator('.remote-panel');
+  const orders=()=>page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos'))
+    .map(r=>JSON.parse(r.body).id_comando));
+  await expect(enable).toBeEnabled();
+  await expect(enable).toBeInViewport({ratio:1});
+  await enable.click();
+  await expect(page.locator('#mode')).toHaveText('Preparando envío');
+  await expect(page.locator('#arm-countdown')).toContainText('Coloca ambos puños frente a la cámara.');
+  await expect(page.locator('#arm-time')).toHaveText('5 s');
+  await expect(page.locator('#cancel-arm')).toBeFocused();
+  await expect(panel).toBeInViewport({ratio:1});
+  expect(await page.evaluate(()=>window.scrollY)).toBe(scrollBefore);
+  await page.clock.runFor(1050);
+  await expect(page.locator('#arm-time')).toHaveText('4 s');
+  expect(await page.locator('#arm-progress').evaluate(node=>node.value)).toBeGreaterThan(1000);
+  await feed([left,across],[2400,2650]);
+  await expect(page.locator('#stable')).toHaveText('DERECHA');
+  expect(await orders()).toEqual([]);
+  await recordForArming(page,[left,right],aspect);
+  await page.clock.runFor(4000);
+  await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+  await expect(page.locator('#disable')).toBeInViewport({ratio:1});
+  await expect(page.locator('#enable')).toBeHidden();
+  expect(await orders()).toEqual([]);
+  await feed([left,right],[7000,7050,7100]);
+  await expect.poll(orders).toEqual([705]);
+  await feed([left,across],[7200,7449]);
+  expect(await orders()).toEqual([705]);
+  await feed([left,across],[7450]);
+  await expect.poll(orders).toEqual([705,921]);
+  await page.locator('#disable').click();
+  await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+  await expect.poll(orders).toEqual([705,921,705]);
+  expect(boundary).toEqual([]);
+});
+
+test('el vencimiento rechaza un puño, direcciones, evidencia antigua o video congelado', async ({page}) => {
+  const boundary=[];
+  const {left,right,across,aspect,feed}=await readyPlatformLab(page,boundary);
+  await page.locator('#hardware').check();
+  const enable=page.locator('#enable');
+  for (const [hands, options] of [
+    [[right],{}], [[left,across],{}], [[left,right],{start:3600,end:4400}],
+    [[left,right],{frozen:true}], [[left,right],{stalled:true}],
+  ]){
+    await enable.click();
+    await recordForArming(page,hands,aspect,options);
+    await page.clock.runFor(5000);
+    await expect(page.locator('#arm-countdown')).toBeHidden();
+    await expect(page.locator('#arm-feedback')).toContainText('Mantén ambos puños visibles durante los últimos 250 ms.');
+    await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+    await expect(enable).toBeEnabled();
+  }
+  await feed([left,right],[9000,9250]);
+  await page.clock.runFor(5200);
+  await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+  expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
+  expect(boundary).toEqual([]);
+});
+
+test('acciones manuales, página oculta y pérdida de autorización cancelan la preparación', async ({page}) => {
+  const boundary=[];
+  await readyPlatformLab(page,boundary);
+  const hardware=page.locator('#hardware');
+  const enable=page.locator('#enable');
+  await hardware.check();
+  const cancelWith=async (action, reason)=>{
+    await enable.click();
+    await expect(page.locator('#mode')).toHaveText('Preparando envío');
+    await action();
+    await expect(page.locator('#arm-countdown')).toBeHidden();
+    await expect(page.locator('#arm-feedback')).toContainText(reason);
+  };
+  await cancelWith(()=>page.locator('#cancel-arm').click(),'El operador canceló');
+  await cancelWith(()=>page.keyboard.press('Escape'),'Esc');
+  await cancelWith(()=>page.locator('#stop').click(),'DETENER');
+  await cancelWith(()=>hardware.uncheck(),'Confirmación de hardware retirada');
+  await expect(enable).toBeDisabled();
+  await hardware.check();
+  await cancelWith(()=>page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  }),'La página dejó de estar visible');
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await cancelWith(()=>page.evaluate(()=>{
+    window.fixture.failHealth=true;
+    window.dispatchEvent(new Event('online'));
+  }),'API no disponible');
+  await expect(page.locator('#mode')).toHaveText('Error de conexión');
+  await page.evaluate(()=>{
+    window.fixture.failHealth=false;
+    window.dispatchEvent(new Event('online'));
+  });
+  await cancelWith(()=>page.evaluate(()=>window.fixture.sockets.at(-1).close()),'Canal WSS desconectado');
+  await page.clock.runFor(1500);
+  await cancelWith(async ()=>{
+    await page.evaluate(()=>{window.fixture.wallShift=8100;});
+    await page.clock.runFor(70);
+  },'El despacho está desactualizado');
+  await page.evaluate(()=>{window.fixture.wallShift=0;});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.clock.runFor(80);
+  await cancelWith(async ()=>{
+    await page.evaluate(()=>{window.fixture.revision='705';});
+    await page.clock.runFor(3001);
+  },'Cambió la revisión del catálogo');
+  await cancelWith(()=>page.context().setOffline(true),'Red desconectada');
+  await page.context().setOffline(false);
+  await cancelWith(()=>page.locator('#sign-out').click(),'Se cerró la sesión');
+  await page.clock.runFor(5100);
+  await expect(enable).toBeDisabled();
+  expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
+  expect(boundary).toEqual([]);
+});
+
+test('el armado pendiente se cancela si caduca la sesión o se cierra la cámara', async ({page}) => {
+  const boundary=[];
+  await readyPlatformLab(page,boundary);
+  await page.locator('#hardware').check();
+  const enable=page.locator('#enable');
+  await enable.click();
+  await page.locator('#calibrate').click();
+  await expect(page.locator('#arm-feedback')).toContainText('Se invalidó la calibración');
+  await expect(enable).toBeDisabled();
+
+  await calibratePlatformCamera(page);
+  await page.locator('#hardware').check();
+  await enable.click();
+  await page.locator('#close-camera').click();
+  await expect(page.locator('#arm-feedback')).toContainText('Cámara cerrada');
+
+  await calibratePlatformCamera(page);
+  await page.locator('#hardware').check();
+  await enable.click();
+  await page.evaluate(()=>{window.fixture.wallShift=61000;});
+  await page.clock.runFor(300);
+  await expect(page.locator('#arm-feedback')).toContainText('caducó');
+  await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+  await expect(enable).toBeDisabled();
+  expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
+  expect(boundary).toEqual([]);
+});
+
+test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({page}) => {
+  const boundary=[];
+  const {left,right,across,aspect,feed}=await readyPlatformLab(page,boundary);
+  const fists=[left,right];
   await expect(page.locator('#enable')).toBeDisabled();
   await page.locator('#hardware').check();
   await feed([across],[2260,2270]);
-  await expect(page.locator('#enable')).toBeDisabled();
+  await expect(page.locator('#enable')).toBeEnabled();
   await expect(page.locator('#right-preview')).toHaveText('DERECHA · postura válida');
   expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
   await feed([across,left],[2300]);
-  await page.locator('#enable').click();
+  await armWithFists(page,fists,aspect);
   await feed([across,left],[2400,2650,2700]);
   await expect(page.locator('#correlation')).toContainText('Evento compatible');
   await expect(page.locator('#http-result')).toHaveText('Aceptado por HTTP.');
@@ -666,23 +860,27 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
   await expect(page.locator('#ws-event')).toContainText('DETENER');
   await page.evaluate(()=>window.fixture.sockets[0].close());
   await expect(page.locator('#security-state')).toHaveText('ERROR');
+  await page.clock.runFor(1500);
   await expect.poll(()=>page.evaluate(()=>window.fixture.issued)).toBe(2);
   await expect(page.locator('#wss-state')).toHaveText('Disponible');
   await feed([across,left],[3000,3350]);
   await expect(page.locator('#security-state')).toHaveText('ERROR');
-  await page.locator('#enable').click();
+  await armWithFists(page,fists,aspect);
   await page.evaluate(()=>{window.fixture.revision='705';});
+  await page.clock.runFor(3001);
   await expect(page.locator('#security-state')).toHaveText('ERROR',{timeout:6500});
   await expect(page.locator('#enable')).toBeEnabled();
-  await page.locator('#enable').click();
+  await armWithFists(page,fists,aspect);
   await feed([across,left],[4000,4350]);
   await expect(page.locator('#requested')).toHaveText('DERECHA · Sin envío');
   await page.evaluate(()=>{window.fixture.dispatch='disponible_sin_ack';});
+  await page.clock.runFor(3001);
   await expect(page.locator('#security-state')).toHaveText('ERROR',{timeout:6500});
   await expect(page.locator('#http-result')).toContainText('DETENER no pudo enviarse');
   await page.evaluate(()=>{window.fixture.dispatch='inhibido';});
+  await page.clock.runFor(3001);
   await expect(page.locator('#enable')).toBeEnabled({timeout:6500});
-  await page.locator('#enable').click();
+  await armWithFists(page,fists,aspect);
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{configurable:true,value:true});
     document.dispatchEvent(new Event('visibilitychange'));
@@ -693,7 +891,7 @@ test('flujo aislado en navegador con dobles de detector, REST y WSS', async ({pa
     delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.locator('#enable').click();
+  await armWithFists(page,fists,aspect);
   await page.context().setOffline(true);
   await expect(page.locator('#security-state')).toHaveText('ERROR');
   await expect(page.locator('#api-state')).toHaveText('No disponible');

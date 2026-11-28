@@ -100,6 +100,17 @@ h3 { font-size: 1rem; margin-bottom: .8rem; }
 .form-control { min-width: 0; background: #1c151c; border: 1px solid #725161; min-height: 44px; margin-top: .25rem; }
 .unit { margin-bottom: .3rem; }
 .check { color: var(--muted); margin-top: .65rem; }
+.remote-panel { position: fixed; z-index: 4; inset-inline-end: max(.65rem, env(safe-area-inset-right));
+  bottom: max(.65rem, env(safe-area-inset-bottom)); width: min(22rem, calc(100% - 1.3rem));
+  padding: .55rem .7rem; background: #21151c; border: 1px solid #793c51; border-radius: 8px; }
+.remote-panel-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .35rem .65rem; align-items: center; }
+.remote-panel-row strong { font-size: .87rem; min-width: 0; }
+.arm-countdown { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .3rem .65rem; margin-top: .4rem; }
+.arm-countdown p { grid-column: 1 / -1; margin: 0; font-size: .85rem; }
+.arm-countdown progress { width: 100%; accent-color: var(--accent); }
+.arm-countdown span { font-size: .84rem; }
+.remote-feedback { margin: .35rem 0 0; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.remote-feedback:empty { margin: 0; }
 .guides { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr)); gap: .65rem; margin-top: .8rem; }
 .guides figure { margin: 0; padding: .65rem; border-top: 1px solid var(--line); text-align: center; background: #181317; }
 .guides svg { display: block; width: min(100%,165px); height: 70px; margin: 0 auto .35rem; }
@@ -109,7 +120,7 @@ h3 { font-size: 1rem; margin-bottom: .8rem; }
 .events li { display: flex; gap: .7rem; padding: .37rem 0; border-bottom: 1px solid var(--line); font-size: .85rem; overflow-wrap: anywhere; }
 .events li:last-child { border: 0; }
 .events li > span:first-child { font: .8rem var(--mono); color: var(--accent); }
-.credits { border-top: 1px solid var(--line); margin-top: 3rem; padding-block: 1.2rem 2rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem; font-size: .82rem; color: var(--muted); }
+.credits { border-top: 1px solid var(--line); margin-top: 3rem; padding-block: 1.2rem 7rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem; font-size: .82rem; color: var(--muted); }
 .credits span { display: block; }
 .credits strong { color: var(--ink); }
 @media (max-width: 850px) {

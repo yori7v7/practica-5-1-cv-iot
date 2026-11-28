@@ -100,7 +100,7 @@
     </div>
 
     <section class="band" id="conexion" aria-labelledby="connection-title">
-      <div class="section-title"><h2 id="connection-title">Conexión de laboratorio</h2><span id="mode" class="mono">Modo local</span></div>
+      <div class="section-title"><h2 id="connection-title">Conexión de laboratorio</h2></div>
       <dl class="services">
         <div><dt>Cámara</dt><dd id="camera-state">Desconectado</dd></div>
         <div><dt>API AWS</dt><dd id="api-state">Sin verificar</dd>
@@ -129,10 +129,6 @@
           <p id="dispatch" class="hint">Despacho sin verificar.</p>
           <label class="form-check check"><input class="form-check-input" type="checkbox" id="hardware" disabled>
             <span>Confirmo que todo el hardware está desconectado.</span></label>
-          <div class="actions">
-            <button id="enable" class="btn primary" type="button" disabled>Habilitar envío</button>
-            <button id="disable" class="btn outline" type="button" disabled>Deshabilitar envío</button>
-          </div>
           <p id="remote-hint" class="hint">El envío remoto requiere el origen autorizado de GitHub Pages.</p>
         </div>
       </div>
@@ -152,6 +148,20 @@
       <p id="announcement" class="visually-hidden" role="status"></p>
     </section>
   </main>
+  <aside class="remote-panel" aria-label="Control de envío remoto">
+    <div class="remote-panel-row">
+      <strong id="mode" role="status" tabindex="-1">Modo local</strong>
+      <button id="enable" class="btn primary" type="button" disabled>Habilitar envío</button>
+      <button id="disable" class="btn outline" type="button" hidden disabled>Deshabilitar envío</button>
+      <button id="cancel-arm" class="btn outline" type="button" hidden>Cancelar</button>
+    </div>
+    <div id="arm-countdown" class="arm-countdown" hidden>
+      <p>Coloca ambos puños frente a la cámara.</p>
+      <progress id="arm-progress" aria-label="Progreso de la preparación"></progress>
+      <span id="arm-time" class="mono" aria-label="Tiempo restante">5 s</span>
+    </div>
+    <p id="arm-feedback" class="remote-feedback" role="status"></p>
+  </aside>
   <footer class="container-fluid shell credits">
     <div><strong>Diego Yorel Castelán Silva</strong><span>Ingeniería en Sistemas Computacionales</span></div>
     <div><strong>Tecnológico Nacional de México, Campus Pachuca</strong><span>Implementación de Soluciones IoT · Actividad 5.1</span><span>Docente: M.C. Víctor Manuel Pinedo Fernández</span></div>

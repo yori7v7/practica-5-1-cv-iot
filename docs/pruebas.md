@@ -157,7 +157,7 @@ Los 121 casos se ejecutaron con los mismos landmarks sobre las tres versiones. E
 
 1. Espera autorización, publicación HTTPS y disponibilidad de AWS. Mantén todo el hardware desconectado. Entra como comprador titular de unidad 1, `RC-IOT-001`, Mini RC Forklift HJ2025-1D.
 2. Verifica diagnóstico reciente `sin_dispositivo` o `inhibido` y catálogo efectivo con DETENER. Si una capacidad falta, déjala pendiente sin cambiar permisos. Conecta el observador con ticket propio usando la [guía WSS](integracion-control.md#observador-wss-independiente).
-3. Calibra, confirma hardware desconectado y habilita envío manualmente. Usa CV como único emisor. Por cada dirección y mecanismo permitido mantén el gesto al menos 250 ms y vuelve al neutral apropiado. Tras un desplazamiento, pide DETENER antes de probar una auxiliar.
+3. Calibra y confirma que el hardware está desconectado. Pulsa **Habilitar envío** en el panel fijo y mantén ambos puños frente a la cámara durante el tramo final de la cuenta de 5 s. Comprueba que la preparación por sí sola no generó un POST y que sólo aparece DETENER si sigues mostrando ambos puños después del armado. Usa CV como único emisor. Por cada dirección y mecanismo permitido mantén el gesto al menos 250 ms y vuelve al neutral apropiado. Tras un desplazamiento, pide DETENER antes de probar una auxiliar.
 4. En DevTools, identifica el POST a `/plataforma/vehiculos/1/movimientos`. Registra el ID del catálogo, HTTP, código, fecha y evento del observador. Comprueba DETENER mediante ambos puños y mediante el botón.
 5. Prueba palma izquierda abierta localmente. Anota que la modalidad remota reconoce `DEMO_ORIGINAL` sin emitir un POST con 64. Conserva por separado aceptación y evento compatible.
 
