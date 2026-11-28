@@ -44,3 +44,33 @@ test('un detector que termina de cargar después del cierre se libera', async ()
   assert.equal(await start,false);
   assert.equal(closed,1);
 });
+
+test('el seguimiento informa muestra e inferencia por separado y un aviso no produce cuadro nuevo', async ({mock}) => {
+  const element=Object.assign(video(),{readyState:2,currentTime:0,videoWidth:640,videoHeight:480});
+  let callback, wall=4800;
+  mock.method(performance,'now',()=>wall);
+  globalThis.requestAnimationFrame=fn=>{callback=fn;return 1;};
+  globalThis.cancelAnimationFrame=()=>{};
+  const samples=[];
+  const tracker=new HandTracker({video:element,
+    load:async()=>({detectForVideo(){wall+=80;return {landmarks:[]};},close(){}}),
+    onFrame:(_,__,raf,stalledSince,timing)=>samples.push({raf,stalledSince,timing}),
+    onError:error=>{throw error;},
+  });
+  try {
+    await tracker.start();
+    wall=4905; callback(4900);
+    wall=4990; callback(4990);
+    element.currentTime=.1;
+    wall=5005; callback(5000);
+    assert.deepEqual(samples,[
+      {raf:4900,stalledSince:undefined,timing:{sampledAt:4905,completedAt:4985}},
+      {raf:4990,stalledSince:4900,timing:undefined},
+      {raf:5000,stalledSince:undefined,timing:{sampledAt:5005,completedAt:5085}},
+    ]);
+  } finally {
+    tracker.stop();
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  }
+});

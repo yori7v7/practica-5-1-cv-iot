@@ -54,6 +54,7 @@ const access = () => lab.gates({ hardwareOff, camera: cameraState === 'Disponibl
   calibration: Boolean(calibration) && !calibrating });
 const adapter = {
   eligible: () => access().operate,
+  blockReason: operationBlocker,
   canStop: () => access().stop,
   resolve: code => lab.catalog?.get(code),
   async send(code, isCurrent) {
@@ -106,15 +107,19 @@ const controller = new CommandController({
 
 const tracker = new HandTracker({
   video,
-  onFrame(hands, aspect, now, stalledSince) {
+  onFrame(hands, aspect, now, stalledSince, frameTiming) {
     const sourceMirrored = ui.get('source-mirror').checked;
     const retainLights = strictLightAt !== null && now - strictLightAt <= CONFIG.lightsHoldMs;
     let result = analyzeHands(hands, { aspect, calibration, sourceMirrored,
       previous: previousDirection, previousPreview: previousRightPreview, retainLights });
     if (result.code !== 16) strictLightAt = null;
     else if (result.evidence !== 'compatible') strictLightAt = now;
-    if (stalledSince !== undefined) result.since = stalledSince;
-    armWindow?.record(result.kind, now, stalledSince);
+    if (stalledSince !== undefined) {
+      result.since = stalledSince;
+      armWindow?.noteMissingFrame();
+    } else {
+      armWindow?.record(result.kind, frameTiming);
+    }
     lastFrame = hands;
     lastAnalysis = result;
     if (calibrating) {
@@ -136,6 +141,7 @@ const tracker = new HandTracker({
     const operation = renderOperation();
     ui.frame(result, hands, video, displayFlip());
     updateDiagnostics(now, false, operation);
+    if (armWindow && frameTiming && stalledSince === undefined && performance.now() >= armWindow.deadline) tickArming();
   },
   onError() { closeCamera('Error durante la inferencia.', true); },
 });
@@ -198,9 +204,8 @@ function renderOperation() {
   return status;
 }
 
-function armingBlocker() {
+function operationBlocker() {
   if (!pageAllowed) return 'Abre la aplicación en GitHub Pages.';
-  if (lastControl?.remote || lastControl?.busy) return 'Hay una operación remota en curso.';
   if (access().operate) return '';
   if (document.hidden) return 'La página dejó de estar visible.';
   if (!navigator.onLine) return 'Se perdió la conexión de red.';
@@ -221,15 +226,21 @@ function armingBlocker() {
   return 'El catálogo de comandos debe estar vigente e incluir DETENER.';
 }
 
+function armingBlocker() {
+  return lastControl?.remote || lastControl?.busy
+    ? 'Hay una operación remota en curso.' : operationBlocker();
+}
+
 function renderRemoteControls(blocker = armingBlocker()) {
   const remote = !!lastControl?.remote;
   const preparing = armWindow !== null;
+  const feedback = armFeedback || (!preparing && lastControl?.disarmReason) || '';
   const connectionError = pageAllowed && (lab.api === 'No disponible' || !navigator.onLine ||
     (lab.unit?.activo && ['Desconectado','Reconectando','Error'].includes(lab.ws)));
   ui.text('mode', preparing ? 'Preparando envío' : remote ? 'Envío remoto habilitado' :
-    connectionError ? 'Error de conexión' : armFeedback || lastControl?.state === 'ERROR'
+    connectionError ? 'Error de conexión' : feedback || lastControl?.state === 'ERROR'
       ? 'Envío deshabilitado' : 'Modo local');
-  ui.text('arm-feedback', armFeedback);
+  ui.text('arm-feedback', feedback);
   ui.get('enable').hidden = preparing || remote;
   ui.get('enable').disabled = preparing || remote || !!blocker;
   ui.get('disable').hidden = !remote;
@@ -258,23 +269,30 @@ function cancelArming(reason) {
 }
 
 function tickArming() {
+  clearTimeout(armTimer);
   if (!armWindow) return;
   const blocker = armingBlocker();
   if (blocker) { cancelArming(blocker); return; }
   const now = performance.now();
-  const remaining = armWindow.remaining(now);
-  if (remaining > 0) {
-    ui.text('arm-time', Math.ceil(remaining / 1000) + ' s');
-    ui.get('arm-progress').value = CONFIG.armingMs - remaining;
-    armTimer = setTimeout(tickArming, Math.min(50, remaining));
+  if (now >= armWindow.expiresAt) {
+    cancelArming(armWindow.failureReason());
     return;
   }
   if (!armWindow.hasRecentFists(now)) {
-    cancelArming('Mantén ambos puños visibles durante los últimos 250 ms.');
+    const confirming = now >= armWindow.deadline;
+    const remaining = confirming ? armWindow.expiresAt - now : armWindow.remaining(now);
+    const duration = confirming ? CONFIG.armingConfirmMs : CONFIG.armingMs;
+    ui.text('arm-instruction', confirming
+      ? 'Confirmando ambos puños. Mantén la posición.' : 'Coloca ambos puños frente a la cámara.');
+    ui.text('arm-time', Math.ceil(remaining / 1000) + ' s');
+    const progress = ui.get('arm-progress');
+    progress.max = duration;
+    progress.value = duration - remaining;
+    armTimer = setTimeout(tickArming, Math.min(50, remaining));
     return;
   }
   const restoreFocus = clearArming();
-  if (controller.arm()) ui.log('Envío remoto habilitado manualmente.', true);
+  if (controller.arm({ fistsAlreadyObserved:true })) ui.log('Envío remoto habilitado manualmente.', true);
   else armFeedback = 'Preparación cancelada. Cambió una condición de habilitación.';
   renderRemoteControls();
   if (restoreFocus) restoreArmingFocus();
@@ -392,7 +410,7 @@ ui.get('start-camera').addEventListener('click', startCamera);
 ui.get('close-camera').addEventListener('click', () => closeCamera());
 function startCalibration() {
   cancelArming('Se invalidó la calibración.');
-  controller.disable();
+  controller.disable('Se invalidó la calibración.');
   controller.start();
   calibration = null;
   calibrating = true;
@@ -448,14 +466,12 @@ ui.get('enable').addEventListener('click', () => {
   if (armWindow || armingBlocker()) return;
   armFeedback = '';
   armWindow = new ArmingWindow(performance.now());
-  ui.get('arm-progress').max = CONFIG.armingMs;
   renderRemoteControls();
   ui.get('cancel-arm').focus({ preventScroll:true });
   tickArming();
 });
 ui.get('cancel-arm').addEventListener('click', () => cancelArming('El operador canceló la cuenta regresiva.'));
 ui.get('disable').addEventListener('click', () => {
-  armFeedback = 'El operador deshabilitó el envío.';
   controller.disable();
   restoreArmingFocus();
 });
@@ -478,7 +494,7 @@ ui.get('login').addEventListener('submit', async event => {
 ui.get('sign-out').addEventListener('click', async () => {
   cancelArming('Se cerró la sesión.');
   try {
-    await lab.logout(async () => { controller.disable(); await controller.settled(); });
+    await lab.logout(async () => { controller.disable('Se cerró la sesión.'); await controller.settled(); });
   } catch { ui.log('Revocación HTTP sin confirmar. La sesión local se retiró.', true); }
 });
 
@@ -500,7 +516,7 @@ if (pageAllowed) {
   setInterval(() => { if (!document.hidden) void lab.refreshDispatch(); }, CONFIG.dispatchPollMs);
   setInterval(() => {
     lab.expiry();
-    if (lastControl?.remote && !access().operate) controller.fail('Se perdió una condición de habilitación.');
+    if (lastControl?.remote && !access().operate) controller.fail(operationBlocker() || 'Se perdió una condición de habilitación.');
     refreshUi();
   }, 250);
 }

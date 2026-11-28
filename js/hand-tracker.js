@@ -32,13 +32,15 @@ export class HandTracker {
         if (this.video.readyState >= 2 && this.video.currentTime !== previous && now - previousTime >= 1000 / this.fps) {
           previous = this.video.currentTime;
           previousTime = lastOutput = now;
+          const sampledAt = performance.now();
           const result = detector.detectForVideo(this.video, now);
+          const completedAt = performance.now();
           const hands = result.landmarks.map((landmarks, i) => {
             const label = (result.handedness ?? result.handednesses)?.[i]?.[0];
             return { landmarks, world: result.worldLandmarks?.[i],
               label: label?.categoryName ?? label?.displayName, score: label?.score };
           });
-          this.onFrame(hands, this.video.videoWidth / this.video.videoHeight, now);
+          this.onFrame(hands, this.video.videoWidth / this.video.videoHeight, now, undefined, { sampledAt, completedAt });
         } else if (now - lastOutput >= 70) {
           this.onFrame([], this.video.videoWidth / this.video.videoHeight, now, lastOutput);
         }

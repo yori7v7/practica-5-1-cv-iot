@@ -5,7 +5,12 @@ import { hand, naturalHand, FIST, INDEX } from './hands.js';
 const path = '/practica-5-1-cv-iot/';
 const trackerDouble = `export class HandTracker {
   constructor(options){this.options=options}
-  async start(){window.pushHands=this.options.onFrame;return true}
+  async start(){
+    window.pushHands=(hands,aspect,now,stalledSince,frameTiming)=>
+      this.options.onFrame(hands,aspect,now,stalledSince,frameTiming ?? (stalledSince===undefined
+        ? {sampledAt:now,completedAt:now} : undefined));
+    return true;
+  }
   stop(){delete window.pushHands}
 }`;
 const platformOrigin = 'https://yori7v7.github.io';
@@ -579,8 +584,8 @@ async function readyPlatformLab(page, boundary) {
   await servePlatformFixture(page, boundary);
   await page.clock.install();
   await page.addInitScript(()=>{
-    const fixture={requests:[], sockets:[], revision:'705,921', dispatch:'sin_dispositivo', issued:0,
-      failHealth:false, wallShift:0, armClickedAt:0};
+    const fixture={requests:[], sockets:[], revision:'705,921,922', dispatch:'sin_dispositivo', issued:0,
+      failHealth:false, wallShift:0, armClickedAt:0, stopFailure:null};
     window.fixture=fixture;
     const now=Date.now.bind(Date);
     Date.now=()=>now()+fixture.wallShift;
@@ -618,13 +623,17 @@ async function readyPlatformLab(page, boundary) {
         modelo:'Mini RC Forklift HJ2025-1D',descripcion:null,microcontrolador:null,fecha_registro:null});
       if(p.endsWith('/despacho'))return Response.json({estado:fixture.dispatch,demo_original:false,
         demo_original_pendiente:false,revision_comandos:fixture.revision});
-      if(p.endsWith('/comandos'))return Response.json([row(705,0,'DETENER'),row(921,8,'DERECHA')]
+      if(p.endsWith('/comandos'))return Response.json([row(705,0,'DETENER'),row(921,8,'DERECHA'),row(922,1,'AVANZAR')]
         .filter(entry=>fixture.revision.split(',').includes(String(entry.id_comando))));
       if(p.endsWith('/ticket'))return Response.json({ticket:ticket()},{status:201});
       if(p.endsWith('/movimientos')){
         const {id_comando}=JSON.parse(options.body);
-        const common={id_vehiculo:1,id_comando,comando:id_comando===705?'DETENER':'DERECHA',
-          codigo:id_comando===705?0:8,conectado:false,origen:'API'};
+        if(id_comando===705&&fixture.stopFailure==='timeout'){
+          return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true}));
+        }
+        if(id_comando===705&&fixture.stopFailure==='network')throw new TypeError('Fallo simulado');
+        const [codigo,comando]={705:[0,'DETENER'],921:[8,'DERECHA'],922:[1,'AVANZAR']}[id_comando];
+        const common={id_vehiculo:1,id_comando,comando,codigo,conectado:false,origen:'API'};
         const ws=fixture.sockets.at(-1);
         if(ws.readyState===1)ws.frame({...common,id_evento:String(fixture.requests.length).padStart(32,'0'),
           tipo_evento:'movimiento',timestamp:time});
@@ -634,7 +643,8 @@ async function readyPlatformLab(page, boundary) {
     };
   });
   await page.goto(platformOrigin+path);
-  const {left,right,across,aspect,feed}=await calibratePlatformCamera(page);
+  const shapes=await calibratePlatformCamera(page);
+  const {left,across,feed}=shapes;
   await feed([across,left],[2000,2250]);
   await expect(page.locator('#count')).toHaveText('42 / 42 landmarks');
   await expect(page.locator('#stable')).toHaveText('DERECHA');
@@ -647,7 +657,7 @@ async function readyPlatformLab(page, boundary) {
   await expect(page.locator('#wss-state')).toHaveText('Disponible');
   await expect(page.locator('#auth-status')).toHaveText('Sesión iniciada correctamente.');
   await expect(page.locator('#ws-event')).toContainText('Estado inicial');
-  return {left,right,across,aspect,feed};
+  return shapes;
 }
 
 async function calibratePlatformCamera(page) {
@@ -663,19 +673,26 @@ async function calibratePlatformCamera(page) {
     await feed([shape],[0,100,200,350].map(t=>t+index*500));
   }
   await expect(page.locator('#calibration-hint')).toContainText('Calibración válida');
-  return {left,right,across,aspect,feed};
+  return {left,right,across,up,aspect,feed};
 }
 
-async function recordForArming(page, hands, aspect, {start=4250,end=4950,stalled=false,frozen=false}={}) {
-  await page.evaluate(({hands,aspect,start,end,stalled,frozen})=>{
+async function recordForArming(page, hands, aspect, {
+  start=4250,end=4950,step=50,duration=0,stalled=false,frozen=false,interruption=false,
+}={}) {
+  await page.evaluate(({hands,aspect,start,end,step,duration,stalled,frozen,interruption})=>{
     const clickedAt=window.fixture.armClickedAt;
-    for(let time=start;time<=end;time+=50) {
+    for(let time=start;time<=end;time+=step) {
       setTimeout(()=>{
         const now=performance.now();
-        window.pushHands(hands,aspect,frozen ? clickedAt+start : now,stalled ? now-70 : undefined);
+        const sampledAt=frozen ? clickedAt+start : now-duration;
+        window.pushHands(hands,aspect,now,stalled ? now-70 : undefined,{sampledAt,completedAt:now});
       },Math.max(0,clickedAt+time-performance.now()));
+      if(interruption){
+        setTimeout(()=>window.pushHands([],aspect,performance.now(),clickedAt+time-duration),
+          Math.max(0,clickedAt+time+step-5-performance.now()));
+      }
     }
-  },{hands,aspect,start,end,stalled,frozen});
+  },{hands,aspect,start,end,step,duration,stalled,frozen,interruption});
 }
 
 async function armWithFists(page, fists, aspect) {
@@ -688,7 +705,7 @@ async function armWithFists(page, fists, aspect) {
 test('el panel permanece accesible en móvil y sólo envía tras armar con fotogramas nuevos', async ({page}) => {
   await page.setViewportSize({width:390,height:720});
   const boundary=[];
-  const {left,right,across,aspect,feed}=await readyPlatformLab(page,boundary);
+  const {left,right,across,up,aspect,feed}=await readyPlatformLab(page,boundary);
   await page.locator('#hardware').check();
   await feed([], [2280]);
   await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
@@ -719,14 +736,19 @@ test('el panel permanece accesible en móvil y sólo envía tras armar con fotog
   await expect(page.locator('#enable')).toBeHidden();
   expect(await orders()).toEqual([]);
   await feed([left,right],[7000,7050,7100]);
-  await expect.poll(orders).toEqual([705]);
-  await feed([left,across],[7200,7449]);
-  expect(await orders()).toEqual([705]);
-  await feed([left,across],[7450]);
-  await expect.poll(orders).toEqual([705,921]);
+  expect(await orders()).toEqual([]);
+  // Una transición ambigua real durante menos de 200 ms mantiene el armado.
+  await feed([left,naturalHand('Right','EEEEE',{aspect})],[7150,7190]);
+  await feed([left,up],[7200,7449]);
+  expect(await orders()).toEqual([]);
+  await feed([left,up],[7450]);
+  await expect.poll(orders).toEqual([922]);
+  await feed([left,right],[7500]);
+  await expect.poll(orders).toEqual([922,705]);
   await page.locator('#disable').click();
   await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
-  await expect.poll(orders).toEqual([705,921,705]);
+  await expect(page.locator('#arm-feedback')).toHaveText('Envío deshabilitado manualmente.');
+  await expect.poll(orders).toEqual([922,705,705]);
   expect(boundary).toEqual([]);
 });
 
@@ -735,15 +757,20 @@ test('el vencimiento rechaza un puño, direcciones, evidencia antigua o video co
   const {left,right,across,aspect,feed}=await readyPlatformLab(page,boundary);
   await page.locator('#hardware').check();
   const enable=page.locator('#enable');
-  for (const [hands, options] of [
-    [[right],{}], [[left,across],{}], [[left,right],{start:3600,end:4400}],
-    [[left,right],{frozen:true}], [[left,right],{stalled:true}],
+  for (const [hands, options, reason] of [
+    [[right],{end:6950},'La última postura no mostró ambos puños.'],
+    [[left,across],{end:6950},'La última postura no mostró ambos puños.'],
+    [[left,right],{start:3600,end:4400},'La cámara no entregó fotogramas nuevos al finalizar.'],
+    [[left,right],{end:6950,frozen:true},'La cámara no entregó fotogramas nuevos al finalizar.'],
+    [[left,right],{end:6950,stalled:true},'La cámara no entregó fotogramas nuevos al finalizar.'],
   ]){
     await enable.click();
     await recordForArming(page,hands,aspect,options);
     await page.clock.runFor(5000);
+    await expect(page.locator('#arm-instruction')).toHaveText('Confirmando ambos puños. Mantén la posición.');
+    await page.clock.runFor(2000);
     await expect(page.locator('#arm-countdown')).toBeHidden();
-    await expect(page.locator('#arm-feedback')).toContainText('Mantén ambos puños visibles durante los últimos 250 ms.');
+    await expect(page.locator('#arm-feedback')).toContainText(reason);
     await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
     await expect(enable).toBeEnabled();
   }
@@ -751,6 +778,65 @@ test('el vencimiento rechaza un puño, direcciones, evidencia antigua o video co
   await page.clock.runFor(5200);
   await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
   expect(await page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')))).toEqual([]);
+  expect(boundary).toEqual([]);
+});
+
+test('un cuadro nuevo puede confirmar en la fase adicional pese a avisos breves entre resultados', async ({page}) => {
+  const boundary=[];
+  const {left,right,aspect,feed}=await readyPlatformLab(page,boundary);
+  await page.locator('#hardware').check();
+  await page.locator('#enable').click();
+  await recordForArming(page,[left,right],aspect,{start:4870,end:5350,step:80,duration:75,interruption:true});
+  await page.clock.runFor(5001);
+  await expect(page.locator('#arm-instruction')).toHaveText('Confirmando ambos puños. Mantén la posición.');
+  await expect(page.locator('#arm-time')).toHaveText('2 s');
+  await page.clock.runFor(450);
+  await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+  await expect(page.locator('#arm-countdown')).toBeHidden();
+  const posts=()=>page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')).length);
+  expect(await posts()).toBe(0);
+  await feed([left,right],[8900]);
+  await feed([],[9000,9199]);
+  await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+  await feed([],[9200]);
+  await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+  await expect(page.locator('#arm-feedback')).toHaveText('Pérdida de seguimiento.');
+  await expect.poll(posts).toBe(1);
+  await feed([left,right],[9400,9700]);
+  await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+  expect(await posts()).toBe(1);
+  await armWithFists(page,[left,right],aspect);
+  await page.evaluate(()=>{window.fixture.wallShift=8100;});
+  await feed([left,right],[10000]);
+  await expect(page.locator('#arm-feedback')).toHaveText('El despacho está desactualizado.');
+  expect(await posts()).toBe(1);
+  expect(boundary).toEqual([]);
+});
+
+test('el primer DETENER remoto real distingue timeout y fallo de comunicación sin reintentos', async ({page}) => {
+  const boundary=[];
+  const {left,right,aspect,feed}=await readyPlatformLab(page,boundary);
+  await page.locator('#hardware').check();
+  const count=()=>page.evaluate(()=>window.fixture.requests.filter(r=>r.path.endsWith('/movimientos')).length);
+  for (const [index, failure] of ['timeout','network'].entries()) {
+    await page.evaluate(value=>{window.fixture.stopFailure=value;},failure);
+    await armWithFists(page,[left,right],aspect);
+    await feed([left,right],[7000,7100]);
+    expect(await count()).toBe(index);
+    await page.keyboard.press('Escape');
+    if (failure==='timeout') {
+      await page.clock.runFor(4800);
+      await expect(page.locator('#mode')).toHaveText('Envío remoto habilitado');
+      await page.clock.runFor(250);
+    }
+    await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+    await expect(page.locator('#arm-feedback')).toHaveText(failure==='timeout'
+      ? 'Timeout HTTP al enviar DETENER.' : 'Error de comunicación al enviar DETENER.');
+    await expect(page.locator('#http-result')).toContainText('DETENER sin confirmación HTTP');
+    await page.clock.runFor(5300);
+    await expect(page.locator('#mode')).toHaveText('Envío deshabilitado');
+    expect(await count()).toBe(index+1);
+  }
   expect(boundary).toEqual([]);
 });
 

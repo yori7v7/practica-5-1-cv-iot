@@ -155,9 +155,11 @@ Los 121 casos se ejecutaron con los mismos landmarks sobre las tres versiones. E
 
 ### B · Gestos, POST y WSS
 
+En el ensayo controlado, una cadencia de 80 ms con avisos de espera a los 70 ms reiniciaba la confirmación anterior aunque los cuadros nuevos fueran válidos. La preparación actual conserva la evidencia entre cuadros válidos separados por hasta 100 ms y espera el siguiente cuadro si llega un aviso. Un cuadro nuevo con postura inválida rompe la secuencia. Los tiempos de muestreo y fin de inferencia se usan por separado. La antigüedad se calcula desde el muestreo. Los resultados de esta simulación no miden el rendimiento de la cámara del operador.
+
 1. Espera autorización, publicación HTTPS y disponibilidad de AWS. Mantén todo el hardware desconectado. Entra como comprador titular de unidad 1, `RC-IOT-001`, Mini RC Forklift HJ2025-1D.
 2. Verifica diagnóstico reciente `sin_dispositivo` o `inhibido` y catálogo efectivo con DETENER. Si una capacidad falta, déjala pendiente sin cambiar permisos. Conecta el observador con ticket propio usando la [guía WSS](integracion-control.md#observador-wss-independiente).
-3. Calibra y confirma que el hardware está desconectado. Pulsa **Habilitar envío** en el panel fijo y mantén ambos puños frente a la cámara durante el tramo final de la cuenta de 5 s. Comprueba que la preparación por sí sola no generó un POST y que sólo aparece DETENER si sigues mostrando ambos puños después del armado. Usa CV como único emisor. Por cada dirección y mecanismo permitido mantén el gesto al menos 250 ms y vuelve al neutral apropiado. Tras un desplazamiento, pide DETENER antes de probar una auxiliar.
+3. Calibra y confirma que el hardware está desconectado. Pulsa **Habilitar envío** y mantén ambos puños durante el tramo final de los 5 s y, si aparece, durante la confirmación adicional de hasta 2 s. Comprueba que la preparación y el mantenimiento de esos mismos puños no generan un POST. Cambia a AVANZAR, mantenlo al menos 250 ms y vuelve a cerrar el puño derecho para comprobar DETENER. Usa CV como único emisor en el ensayo autorizado. Si se deshabilita el envío, registra el motivo del panel fijo.
 4. En DevTools, identifica el POST a `/plataforma/vehiculos/1/movimientos`. Registra el ID del catálogo, HTTP, código, fecha y evento del observador. Comprueba DETENER mediante ambos puños y mediante el botón.
 5. Prueba palma izquierda abierta localmente. Anota que la modalidad remota reconoce `DEMO_ORIGINAL` sin emitir un POST con 64. Conserva por separado aceptación y evento compatible.
 

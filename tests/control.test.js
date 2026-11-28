@@ -40,6 +40,8 @@ for (const kind of ['lost','ambiguous','conflict']) {
     c.update(gesture(kind),600); await c.settled();
     assert.deepEqual(sends,[1,0]);
     assert.equal(c.state,'ERROR');
+    assert.equal(c.disarmReason,{lost:'Pérdida de seguimiento.',ambiguous:'Gesto ambiguo.',
+      conflict:'Conflicto entre manos.'}[kind]);
     drive(c,8,800); drive(c,8,1100);
     assert.deepEqual(sends,[1,0]);
     assert.equal(c.arm(),true);
@@ -57,6 +59,34 @@ test('ambos puños solicitan STOP inmediato una vez; el botón bloquea repetici�
   assert.deepEqual(sends,[0,1,0]);
   drive(c,2,800); drive(c,2,1050); await c.settled();
   assert.deepEqual(sends,[0,1,0,2]);
+});
+
+test('el DETENER inicial del flujo sin postura confirmada puede agotar HTTP y desarmar', async () => {
+  const {controller:c,sends,notices}=setup({asyncSend:async ()=>{
+    throw Object.assign(new Error('La solicitud agotó el tiempo de espera.'),{kind:'timeout'});
+  }});
+  fists(c,0);
+  await c.settled();
+  assert.deepEqual(sends,[0]);
+  assert.equal(c.state,'ERROR');
+  assert.equal(c.disarmReason,'Timeout HTTP al enviar DETENER.');
+  assert.ok(notices.some(n=>n.phase==='stopUnconfirmed'));
+});
+
+test('los puños que armaron son neutrales hasta una transición y un DETENER realmente nuevo', async () => {
+  const {controller:c,sends}=setup({local:true});
+  fists(c,0);
+  assert.equal(c.arm({fistsAlreadyObserved:true}),true);
+  fists(c,100); fists(c,400);
+  assert.deepEqual(sends,[]);
+  c.update(gesture('ambiguous'),420);
+  drive(c,1,550); drive(c,1,799);
+  assert.deepEqual(sends,[]);
+  drive(c,1,800);
+  await c.settled();
+  fists(c,900);
+  await c.settled();
+  assert.deepEqual(sends,[1,0]);
 });
 
 test('la función auxiliar tiene disparo único y exige neutral antes de repetirse', async () => {

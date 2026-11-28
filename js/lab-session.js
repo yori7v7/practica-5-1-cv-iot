@@ -159,7 +159,7 @@ export class LabSession {
       this.apiDetail = apiDetail(error);
       this.database = 'Sin verificar';
       this.databaseDetail = 'Pendiente de comprobar la API.';
-      this.onFault('API no disponible.');
+      this.onFault('API no disponible. ' + this.apiDetail);
     } finally {
       this.checkingHealth = false;
       this.onChange();
@@ -193,7 +193,7 @@ export class LabSession {
       if (this.session !== session) return;
       this.checkedAt = null;
       this.catalogReady = false;
-      this.onFault('Diagnóstico de despacho no disponible.');
+      this.onFault('Diagnóstico de despacho no disponible. ' + apiDetail(error));
     } finally {
       this.refreshing = false;
       this.onChange();

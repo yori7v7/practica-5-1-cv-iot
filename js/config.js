@@ -5,6 +5,7 @@ export const TEST_VEHICLE = 1;
 export const CONFIG = Object.freeze({
   stableMs: 250,
   armingMs: 5000,
+  armingConfirmMs: 2000,
   armingFrameAgeMs: 100,
   lossMs: 200,
   ambiguityMs: 200,

@@ -1,5 +1,14 @@
 import { COMMANDS, CONFIG } from './config.js';
 
+function transportFailure(code, error) {
+  const command = COMMANDS[code].replaceAll('_', ' ');
+  if (error.kind === 'timeout') return 'Timeout HTTP al enviar ' + command + '.';
+  if (error.kind === 'network') return 'Error de comunicación al enviar ' + command + '.';
+  if (error.kind === 'format') return 'Respuesta incompatible al enviar ' + command + '.';
+  if (error.status) return 'Error HTTP ' + error.status + ' al enviar ' + command + '.';
+  return 'Error al enviar ' + command + '.';
+}
+
 export class CommandController {
   constructor({ adapter, onChange = () => {}, onNotice = () => {}, config = CONFIG }) {
     Object.assign(this, { adapter, onChange, onNotice, config });
@@ -8,6 +17,7 @@ export class CommandController {
     this.candidate = null;
     this.stable = null;
     this.remote = false;
+    this.disarmReason = '';
     this.resetGestures();
   }
 
@@ -26,9 +36,15 @@ export class CommandController {
     return true;
   }
 
-  arm() {
+  arm({ fistsAlreadyObserved = false } = {}) {
     if (this.state === 'DESARMADO' || this.remote || this.flight || this.stopPending || !this.adapter.eligible()) return false;
     this.resetGestures();
+    this.disarmReason = '';
+    // Los puños que confirmaron el armado son la postura neutral en curso.
+    if (fistsAlreadyObserved) {
+      this.fists = true;
+      this.stable = 0;
+    }
     this.remote = true;
     this.state = 'ARMADO';
     this.emit();
@@ -36,7 +52,7 @@ export class CommandController {
   }
 
   emit() { this.onChange({ state: this.state, remote: this.remote, candidate: this.candidate?.code ?? null,
-    stable: this.stable, busy: !!(this.flight || this.stopPending) }); }
+    stable: this.stable, busy: !!(this.flight || this.stopPending), disarmReason: this.disarmReason }); }
 
   gestureStatus() {
     return {
@@ -52,8 +68,8 @@ export class CommandController {
     return true;
   }
 
-  disable() {
-    if (this.remote) this.halt('Envío deshabilitado.', 'LOCAL');
+  disable(reason = 'Envío deshabilitado manualmente.') {
+    if (this.remote) this.halt(reason, 'LOCAL');
   }
 
   close(reason = 'Cámara cerrada.', error = false) {
@@ -88,6 +104,7 @@ export class CommandController {
 
   halt(reason, state) {
     this.latchTransition();
+    this.disarmReason = reason;
     this.remote = false;
     this.state = state;
     this.requestStop(reason, true);
@@ -108,7 +125,7 @@ export class CommandController {
   update(gesture, now) {
     if (this.state === 'DESARMADO') return;
     if (this.remote && !this.adapter.eligible()) {
-      this.fail('Se perdió una condición de habilitación.');
+      this.fail(this.adapter.blockReason?.() || 'Se perdió una condición de habilitación.');
       return;
     }
     if (gesture.kind === 'stop') {
@@ -242,8 +259,12 @@ export class CommandController {
       if (generation !== this.generation) return;
       this.onNotice({ phase: code === 0 ? 'stopUnconfirmed' : 'error', code,
         message: code === 0 ? 'DETENER sin confirmación HTTP. ' + error.message : error.message });
-      if (code !== 0) this.fail('Error de envío.');
-      else if (this.remote) { this.remote = false; this.state = 'ERROR'; }
+      if (code !== 0) this.fail(transportFailure(code, error));
+      else if (this.remote) {
+        this.disarmReason = transportFailure(code, error);
+        this.remote = false;
+        this.state = 'ERROR';
+      }
     } finally {
       this.flight = null;
       if (this.remote) this.state = 'ARMADO';
