@@ -106,7 +106,7 @@ const tracker = new HandTracker({
     let result = analyzeHands(hands, { aspect, calibration, sourceMirrored,
       previous: previousDirection, previousPreview: previousRightPreview, retainLights });
     if (result.code !== 16) strictLightAt = null;
-    else if (!result.bySide.Left.lightsRetained) strictLightAt = now;
+    else if (result.evidence !== 'compatible') strictLightAt = now;
     if (stalledSince !== undefined) result.since = stalledSince;
     lastFrame = hands;
     lastAnalysis = result;
@@ -126,9 +126,9 @@ const tracker = new HandTracker({
     previousDirection = result.kind === 'direction' ? result.code : null;
     previousRightPreview = result.rightCode;
     renderCandidate();
-    renderOperation();
+    const operation = renderOperation();
     ui.frame(result, hands, video, displayFlip());
-    updateDiagnostics(now);
+    updateDiagnostics(now, false, operation);
   },
   onError() { closeCamera('Error durante la inferencia.', true); },
 });
@@ -157,28 +157,40 @@ function renderCandidate() {
     ui.text('candidate', suggestions.length ? suggestions.join(' · ') + ' (previsualización)' : '—');
     return;
   }
-  const code = lastAnalysis?.kind === 'stop' ? 0 : lastControl?.candidate ?? null;
+  const code = lastAnalysis?.code ?? null;
   const pending = { lost: 'Seguimiento incompleto', ambiguous: 'Indefinido', conflict: 'Conflicto entre manos' };
-  ui.text('candidate', code === null ? pending[lastAnalysis?.kind] ?? '—' : label(code));
+  const candidate = code === null ? pending[lastAnalysis?.kind] ?? '—' : label(code);
+  ui.text('candidate', lastAnalysis?.evidence === 'compatible' ? candidate + ' · compatible' : candidate);
 }
 
-const canArmFromGesture = () => ['direction','auxiliary','stop'].includes(lastAnalysis?.kind);
+const canArmFromGesture = () => lastAnalysis?.evidence !== 'compatible' &&
+  ['direction','auxiliary','stop'].includes(lastAnalysis?.kind);
 function renderOperation() {
   const result = lastAnalysis;
   const code = result?.rightCode ?? null;
   const right = result?.bySide.Right;
+  const { state, stable, candidate } = lastControl ?? {};
+  const running = ['LOCAL','ARMADO','ENVIANDO'].includes(state);
+  const activeDirection = running && !calibrating && result?.kind === 'direction' ? stable : null;
+  const activeStop = running && !calibrating && stable === 0 && (result?.kind === 'stop' || candidate == null);
   ui.text('right-preview', code !== null ? label(code) + ' · postura válida' :
     right?.fist ? 'Puño neutral' : right?.reason ?? '—');
   let status = '—';
   if (result) {
     if (calibrating) status = 'Calibración · vista previa';
-    else if (result.kind === 'lost') status = (lastControl?.stable === 0 ? 'DETENER' : 'Bloqueada') +
+    else if (!running) status = 'Bloqueada · ' + (state === 'ERROR' ? 'error' : 'desarmada');
+    else if (result.kind === 'lost') status = (stable === 0 ? 'DETENER' : 'Bloqueada') +
       ' · seguimiento incompleto';
-    else if (result.code !== null) status = label(result.code) + ' · par válido';
+    else if (result.evidence === 'compatible') status = 'LUCES · lectura compatible en pausa';
+    else if (activeStop && result.code !== null && result.code !== 0) status = 'DETENER · operación en pausa';
+    else if (result.code !== null) status = label(result.code) +
+      (stable === result.code ? ' · confirmado' : ' · candidato sin confirmar');
     else status = 'Bloqueada · ' + (result.kind === 'conflict' ? 'conflicto' : 'gesto ambiguo');
   }
+  ui.renderCompass(activeDirection, activeStop);
   ui.text('combined-state', status);
   ui.get('enable').disabled = !canArmFromGesture() || !access().operate || !!lastControl?.remote || !!lastControl?.busy;
+  return status;
 }
 
 function refreshUi() {
@@ -307,10 +319,10 @@ function displayFlip() {
   return displayFlipsCamera(ui.get('mirror').checked, ui.get('source-mirror').checked);
 }
 
-function updateDiagnostics(now, force = false) {
-  diagnostics.update(lastAnalysis, calibrating || !lastAnalysis ? null : controller.gestureStatus(now),
+function updateDiagnostics(now, force = false, operation) {
+  diagnostics.update(lastAnalysis, calibrating || !lastAnalysis ? null : controller.gestureStatus(),
     calibrating || calibration ? calibrator.status : null, now, force, {
-      mirror: ui.get('mirror').checked, sourceMirrored: ui.get('source-mirror').checked, calibration,
+      mirror: ui.get('mirror').checked, sourceMirrored: ui.get('source-mirror').checked, calibration, operation,
     });
 }
 

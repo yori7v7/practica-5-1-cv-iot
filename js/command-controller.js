@@ -38,11 +38,11 @@ export class CommandController {
   emit() { this.onChange({ state: this.state, remote: this.remote, candidate: this.candidate?.code ?? null,
     stable: this.stable, busy: !!(this.flight || this.stopPending) }); }
 
-  gestureStatus(now) {
+  gestureStatus() {
     return {
       candidate: this.candidate?.code ?? null,
       stable: this.stable,
-      elapsedMs: this.candidate ? Math.max(0, now - this.candidate.since) : 0,
+      elapsedMs: this.candidate?.elapsedMs ?? 0,
     };
   }
 
@@ -73,7 +73,10 @@ export class CommandController {
     }
     this.latchTransition();
     if (this.remote && this.lastStopAt !== undefined &&
-        performance.now() - this.lastStopAt < this.config.stopDebounceMs) return;
+        performance.now() - this.lastStopAt < this.config.stopDebounceMs) {
+      this.emit();
+      return;
+    }
     this.requestStop(reason);
   }
 
@@ -91,6 +94,17 @@ export class CommandController {
     this.emit();
   }
 
+  stopForInvalid(now) {
+    if (this.invalidSince === null) return false;
+    const delay = this.invalidKind === 'lost' ? this.config.lossMs : this.config.ambiguityMs;
+    if (now - this.invalidSince < delay) return false;
+    const reason = { lost: 'Pérdida de seguimiento.', ambiguous: 'Gesto ambiguo.', conflict: 'Conflicto entre manos.' };
+    this.candidate = null;
+    const shouldStopLocally = this.stable !== 0 && (this.stable !== null || this.invalidKind === 'conflict');
+    if (!this.fail(reason[this.invalidKind]) && shouldStopLocally) this.stop(reason[this.invalidKind]);
+    return true;
+  }
+
   update(gesture, now) {
     if (this.state === 'DESARMADO') return;
     if (this.remote && !this.adapter.eligible()) {
@@ -106,35 +120,38 @@ export class CommandController {
       this.observeNeutral(now);
       return;
     }
-    if (['lost', 'ambiguous', 'conflict'].includes(gesture.kind)) {
-      this.candidate = null;
+    const key = gesture.kind + '/' + gesture.code;
+    const compatible = gesture.evidence === 'compatible';
+    if (compatible || ['lost', 'ambiguous', 'conflict'].includes(gesture.kind)) {
+      if (compatible && this.candidate?.key === key) this.candidate.lastStrictAt = null;
+      else this.candidate = null;
       this.neutralSince = null;
-      this.emit();
       if (this.invalidSince === null) this.invalidSince = Math.min(now, gesture.since ?? now);
-      this.invalidKind = this.invalidKind === 'lost' || gesture.kind === 'lost' ? 'lost' : gesture.kind;
-      const delay = this.invalidKind === 'lost' ? this.config.lossMs : this.config.ambiguityMs;
-      if (now - this.invalidSince >= delay) {
-        const reason = { lost: 'Pérdida de seguimiento.', ambiguous: 'Gesto ambiguo.', conflict: 'Conflicto entre manos.' };
-        const shouldStopLocally = this.stable !== 0 &&
-          (this.stable !== null || this.invalidKind === 'conflict');
-        if (!this.fail(reason[this.invalidKind]) && shouldStopLocally) {
-          this.stop(reason[this.invalidKind]);
-        }
+      const kind = compatible ? 'ambiguous' : gesture.kind;
+      if (this.invalidKind !== 'lost') {
+        if (kind === 'lost' || this.invalidKind !== 'conflict') this.invalidKind = kind;
       }
+      this.stopForInvalid(now);
+      this.emit();
       return;
     }
 
+    // Una lectura nueva no puede recuperar evidencia después del plazo de seguridad.
+    const remoteBeforeRecovery = this.remote;
+    if (this.stopForInvalid(now) && remoteBeforeRecovery) return;
     this.fists = false;
     this.invalidSince = this.invalidKind = null;
     if (gesture.leftNeutral) this.observeNeutral(now);
     else this.neutralSince = null;
-    const key = gesture.kind + '/' + gesture.code;
     if (this.blocked && this.blocked !== key) this.blocked = null;
     if (this.candidate?.key !== key) {
-      this.candidate = { key, code: gesture.code, since: now };
+      this.candidate = { key, code: gesture.code, elapsedMs: 0, lastStrictAt: now };
       this.emit();
+    } else {
+      if (this.candidate.lastStrictAt !== null) this.candidate.elapsedMs += now - this.candidate.lastStrictAt;
+      this.candidate.lastStrictAt = now;
     }
-    if (now - this.candidate.since < this.config.stableMs || this.blocked === key ||
+    if (this.candidate.elapsedMs < this.config.stableMs || this.blocked === key ||
         this.issueKey === key || (gesture.kind === 'auxiliary' && !this.auxiliaryReady)) return;
     this.stable = gesture.code;
     this.issueKey = key;

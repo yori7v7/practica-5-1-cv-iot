@@ -106,6 +106,22 @@ Resultado automatizado de la afinación: **87 pruebas Node y 11 Playwright**, si
 
 Para validar con el operador, recarga Chrome y repite la calibración con el índice casi horizontal en el paso derecho. Prueba primero las cinco direcciones con sólo la derecha y observa la vista previa, el ángulo y la postura. Después repítelas con el puño izquierdo para verificar el resultado operativo local. Comprueba igualmente las tres direcciones superiores, las cuatro auxiliares y DETENER. El segundo paso de esta validación humana queda pendiente.
 
+## Pulido de gestos y estabilidad visual
+
+El operador confirmó los 13 comandos en `b6c31ca`. Informó fluctuaciones breves en LUCES, rigidez en algunos desplazamientos y ajustes ocasionales para cerrar ambos puños. Las regresiones sintéticas verifican tres causas en código. La tolerancia de LUCES seguía exigiendo tres dedos genéricamente flexionados, la brújula usaba el candidato de cada cuadro y el plazo ante ambigüedad comenzaba después de expirar la tolerancia de L. La posición del pulgar también podía impedir un puño, incluso con los cuatro dedos largos recogidos. Queda pendiente confirmar la frecuencia de cada condición con la cámara del operador.
+
+| Medida | `b6c31ca` | Pulido |
+| --- | --- | --- |
+| Entrada de LUCES | 38–142° y pulgar genéricamente extendido desde 125°. | Conserva el sector. Admite pulgar intermedio desde 122° con alcance radial ≥0.14 palmas y cuerda/cadena ≥0.80, junto con el índice extendido y los otros tres dedos flexionados. |
+| Mantenimiento de LUCES | 34–146° hasta 90 ms. Toleraba variaciones de pulgar e índice y exigía los otros tres dedos inequívocamente flexionados. | Conserva ángulos, plazo y tolerancia de pulgar e índice. Un dedo inactivo intermedio requiere articulación mínima ≤145°, cuerda/cadena ≤0.87, avance ≤0.24 palmas y punta a ≤0.93 palmas del centro. Un dedo extendido invalida la L. |
+| Índice derecho | Extensión desde 137°, cuerda/cadena ≥0.86 y envergadura ≥0.30 palmas. | Conserva el criterio anterior. Para un índice intermedio acepta ≥129° en mundo o ≥133° en imagen si cuerda/cadena ≥0.88, envergadura ≥0.40 y avance ≥0.35 palmas. Conserva repliegue de los otros dedos, guardas de proyección, sectores de 45° e histéresis de 5°. |
+| Puño neutral y DETENER | Cinco dedos clasificados como flexionados. | Conserva cuatro dedos largos flexionados. Admite pulgar intermedio con salida radial ≤0.21, cercanía a nudillos ≤0.55 y distancia al centro ≤0.88 palmas, con alcance ≤0.66 palmas o una combinación de ángulo ≤135° y cuerda/cadena ≤0.89. |
+| Tiempo operativo | Los 90 ms compatibles podían contabilizarse como válidos y diferir el inicio del plazo de 200 ms. | Los intervalos compatibles no acumulan estabilidad ni liberan la función auxiliar. Los 200 ms corren desde la primera lectura débil o inválida, incluso si una lectura estricta regresa justo al vencer el plazo. DETENER por ambos puños inequívocos conserva prioridad inmediata. |
+
+Node conserva los 87 casos de referencia y añade 7. Playwright conserva los 11 de referencia, adapta la secuencia de LUCES para comprobar que la evidencia compatible no acredita los 250 ms y añade 1 caso para la brújula. Resultado **94 Node y 12 Playwright**, 106 en total, con cero fallos y cero omisiones. Las pruebas de transporte y de red usan dobles aislados. El detector real se cargó con la cámara de prueba de Chrome.
+
+**Validación humana pendiente del pulido.** Recarga Chrome en el servidor local, inicia la cámara y calibra. Mantén la L cinco segundos con el puño derecho neutral y verifica una entrada en el registro. Haz neutral y repite. Prueba las ocho direcciones con el índice relajado, mantén las inferiores varios segundos y alterna dos direcciones. Cierra ambos puños sin apretar y comprueba DETENER y el centro de la brújula. Repite V, OK y palma abierta. Durante una dirección, retira una mano y verifica que se apaga la flecha, sigue disponible la vista previa y el control indica DETENER al cumplirse el plazo de pérdida.
+
 ## Procedimientos académicos A–E
 
 ### A · Ambas manos y encuadre

@@ -18,6 +18,7 @@ function setup({ local = false, asyncSend } = {}) {
 const drive = (c, code, t) => c.update(gesture('direction',code),t);
 const aux = (c, code, t) => c.update(gesture('auxiliary',code),t);
 const fists = (c,t) => c.update(gesture('stop',0),t);
+const compatibleLights = (c,t) => c.update({ ...gesture('auxiliary',16), evidence:'compatible' },t);
 
 test('espera 250 ms, envía una vez por transición y descarta cuadros repetidos', async () => {
   const {controller:c,sends} = setup();
@@ -66,6 +67,62 @@ test('la función auxiliar tiene disparo único y exige neutral antes de repetir
   fists(c,600); await c.settled(); fists(c,900);
   aux(c,32,1000); aux(c,32,1250); await c.settled();
   assert.deepEqual(sends,[16,0,32]);
+});
+
+test('L compatible pausa la evidencia y conserva la activación única hasta neutral confirmado', async () => {
+  const {controller:c,sends} = setup();
+  aux(c,16,0); aux(c,16,80);
+  compatibleLights(c,110); aux(c,16,150); aux(c,16,220);
+  compatibleLights(c,252); aux(c,16,280); aux(c,16,379);
+  assert.equal(c.gestureStatus().elapsedMs,249);
+  assert.deepEqual(sends,[]);
+  aux(c,16,380); await c.settled();
+  assert.deepEqual(sends,[16]);
+  for (let t=420;t<=5420;t+=50) {
+    compatibleLights(c,t);
+    aux(c,16,t+25);
+  }
+  drive(c,1,6000);
+  compatibleLights(c,6200); // No acredita una liberación neutral.
+  drive(c,1,6249);
+  aux(c,16,6300); aux(c,16,6550);
+  assert.deepEqual(sends,[16]);
+  fists(c,6900); await c.settled(); fists(c,7150);
+  aux(c,16,7200); aux(c,16,7450); await c.settled();
+  assert.deepEqual(sends,[16,0,16]);
+});
+
+test('los 200 ms empiezan en el primer cuadro débil y vencen aunque regrese L estricta', async () => {
+  for (const final of [gesture('auxiliary',16), gesture('ambiguous'), gesture('lost')]) {
+    const {controller:c,sends} = setup();
+    aux(c,16,0); aux(c,16,250); await c.settled();
+    compatibleLights(c,300); compatibleLights(c,340);
+    c.update(gesture('ambiguous'),385);
+    c.update(gesture('ambiguous'),499);
+    assert.deepEqual(sends,[16]);
+    c.update(final,500); await c.settled();
+    assert.deepEqual(sends,[16,0]);
+    assert.equal(c.state,'ERROR');
+    assert.equal(c.remote,false);
+  }
+});
+
+test('sólo evidencia débil nunca confirma L aunque persista, y ambos puños interrumpen al instante', async () => {
+  const {controller:c,sends} = setup();
+  aux(c,16,0); aux(c,16,100);
+  compatibleLights(c,150); compatibleLights(c,180);
+  fists(c,181); await c.settled();
+  assert.deepEqual(sends,[0]);
+  for (let t=210;t<410;t+=40) compatibleLights(c,t);
+  await c.settled();
+  assert.deepEqual(sends,[0]);
+  assert.equal(c.gestureStatus().stable,0);
+
+  const weak = setup();
+  for (let t=0;t<=400;t+=40) compatibleLights(weak.controller,t);
+  await weak.controller.settled();
+  assert.deepEqual(weak.sends,[0]);
+  assert.equal(weak.controller.state,'ERROR');
 });
 
 test('pulsaciones repetidas de STOP después de un HTTP rápido no generan ráfaga', async () => {

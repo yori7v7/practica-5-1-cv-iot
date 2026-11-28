@@ -214,11 +214,16 @@ test('L sostenida con ruido se emite una vez y la captura local distingue espera
   await page.clock.runFor(3050);
   await expect(page.locator('#diag-capture-status')).toContainText('Mantén el gesto');
   await feed([[l,100],[near,150],[l,200],[near,250],[l,300],[near,350],[l,380],[near,430]]);
+  await expect(page.locator('#candidate')).toHaveText('LUCES · compatible');
+  await expect(page.locator('#stable')).toHaveText('DETENER');
+  await feed([[l,460],[l,570],[near,620],[l,660],[l,799]]);
+  await expect(page.locator('#stable')).toHaveText('DETENER');
+  await feed([[l,800]]);
   await expect(page.locator('#stable')).toHaveText('LUCES');
   await expect(page.locator('#events li').filter({hasText:'LUCES · Reconocido'})).toHaveCount(1);
-  await feed([[near,490]]);
+  await feed([[near,910]]);
   await expect(page.locator('#candidate')).toHaveText('Indefinido');
-  await feed([[l,510],[near,560],[l,620],[l,780]]);
+  await feed([[l,930],[near,980],[l,1040],[l,1190]]);
   await expect(page.locator('#events li').filter({hasText:'LUCES · Reconocido'})).toHaveCount(1);
   await page.clock.runFor(2000);
   await expect(page.locator('#diag-capture-status')).toContainText('muestras. Usa Copiar captura.');
@@ -226,12 +231,63 @@ test('L sostenida con ruido se emite una vez y la captura local distingue espera
   const report = await page.evaluate(() => window.copiedGesture);
   expect(report).toContain('Candidato predominante = LUCES');
   expect(report).toContain('Distribución de candidatos = LUCES (');
+  expect(report).toContain('LUCES · lectura compatible en pausa');
+  expect(report).toContain('LUCES · candidato sin confirmar');
   expect(report).toContain('Gesto estable = LUCES');
   expect(report).toContain('Motivos de rechazo');
   expect(report).not.toContain('DETENER (');
   expect(report).toContain('Fuentes anatómicas = world landmarks');
   expect(report).not.toMatch(/Bearer|Authorization|\b(?:landmarks|worldLandmarks)\s*[:=]|\{\s*"x"\s*:|https:\/\//i);
   expect(outside).toEqual([]);
+});
+
+test('la brújula conserva el gesto confirmado durante un candidato breve y se apaga ante pérdida o STOP', async ({page}) => {
+  const writes = [];
+  await page.route('**/*', route => {
+    const request = route.request();
+    if (request.method() !== 'GET' || new URL(request.url()).hostname !== 'localhost') {
+      writes.push(request.method());
+      return route.abort();
+    }
+    return request.url().endsWith('/js/hand-tracker.js')
+      ? route.fulfill({contentType:'text/javascript',body:trackerDouble}) : route.continue();
+  });
+  await page.goto(path);
+  await page.locator('#start-camera').click();
+  await expect(page.locator('#camera-state')).toHaveText('Disponible');
+  const aspect = await page.locator('#video').evaluate(v => v.videoWidth / v.videoHeight);
+  const left = naturalHand('Left',FIST,{aspect});
+  const direction = degrees => naturalHand('Right',INDEX,{aspect,direction:degrees});
+  const right = direction(90), diagonal = direction(135);
+  const feed = (hands, times) => page.evaluate(({hands,times,aspect}) =>
+    times.forEach(now => window.pushHands(hands,aspect,now)),{hands,times,aspect});
+  const arrows = page.locator('#compass span[data-active]:not(#compass-stop)');
+  await feed([left,right],[0]);
+  await expect(arrows).toHaveCount(0);
+  await feed([left,right],[250]);
+  await expect(arrows).toHaveAttribute('aria-label','DERECHA');
+  await expect(arrows).toHaveCSS('transition-duration','0s');
+  await feed([left,diagonal],[300]);
+  await expect(page.locator('#right-preview')).toContainText('RETROCEDER DERECHA');
+  await expect(page.locator('#combined-state')).toContainText('candidato sin confirmar');
+  await expect(arrows).toHaveAttribute('aria-label','DERECHA');
+  await feed([left,right],[330]);
+  await expect(arrows).toHaveAttribute('aria-label','DERECHA');
+  await feed([left,diagonal],[400,650]);
+  await expect(arrows).toHaveAttribute('aria-label','RETROCEDER DERECHA');
+  await feed([diagonal],[700,899]);
+  await expect(page.locator('#right-preview')).toContainText('RETROCEDER DERECHA');
+  await expect(page.locator('#combined-state')).toContainText('seguimiento incompleto');
+  await expect(arrows).toHaveCount(0);
+  await feed([diagonal],[900]);
+  await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
+  await feed([left,right],[950,1200]);
+  await expect(arrows).toHaveAttribute('aria-label','DERECHA');
+  await page.keyboard.press('Escape');
+  await expect(arrows).toHaveCount(0);
+  await expect(page.locator('#compass-stop')).toHaveAttribute('data-active','');
+  await expect(page.locator('#requested')).toHaveText('DETENER · Local');
+  expect(writes).toEqual([]);
 });
 
 test('una sola derecha tiene vista previa y captura, mientras que la pérdida real bloquea la operación', async ({page}) => {

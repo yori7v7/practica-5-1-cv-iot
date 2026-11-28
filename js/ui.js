@@ -86,9 +86,12 @@ export class Ui {
     }
     this.text('count', hands.filter(hand => complete(hand.landmarks)).length * 21 + ' / 42 landmarks');
     this.text('angle', result.degrees == null ? '—°' : Math.round(result.degrees) % 360 + '°');
-    for (const [code, node] of this.compass) node.toggleAttribute('data-active', code === result.rightCode);
-    this.get('compass-stop').toggleAttribute('data-active', result.kind === 'stop' && result.code === 0);
     this.draw(result.bySide, hands, video, mirror);
+  }
+
+  renderCompass(direction, stopped) {
+    for (const [code, node] of this.compass) node.toggleAttribute('data-active', code === direction);
+    this.get('compass-stop').toggleAttribute('data-active', stopped);
   }
 
   draw(bySide, detected, video, mirror) {

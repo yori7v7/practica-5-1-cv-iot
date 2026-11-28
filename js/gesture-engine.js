@@ -152,6 +152,7 @@ export function inspectHandGeometry(hand, aspect, config = CONFIG, axisSign = -1
     fingers: fingers.map((fingerInfo, i) => ({ ...fingerInfo, state: posture[i] })),
     joints: fingers.map(item => item.joints),
     pinch, pinchImage, ok, thumbReach,
+    thumbKnuckleDistance: Math.min(...[5, 6, 9, 10].map(i => norm(minus(points[4], points[i])))) / palm,
     lSpread: angle(fingers[0].span, fingers[1].span),
     vSpread: angle(fingers[1].span, fingers[2].span),
   };
@@ -170,14 +171,23 @@ export function sector(degrees, previous = null, extra = CONFIG.hysteresis) {
 
 const pose = info => info.posture.map(value => value === 'ext' ? 'E' : value === 'flex' ? 'F' : '?').join('');
 const within = (value, [low, high]) => value >= low && value <= high;
+function naturalFist(info) {
+  if (!info || !info.posture.slice(1).every(state => state === 'flex')) return false;
+  if (info.thumbState === 'across' || info.thumbState === 'tucked') return true;
+  const thumb = info.fingers[0];
+  return info.thumbState === 'ambiguous' && info.thumbReach <= 0.21 && info.thumbKnuckleDistance <= 0.55 &&
+    thumb.tipToPalm <= 0.88 && (thumb.tipToBase <= 0.66 || (minJoint(thumb) <= 135 && thumb.ratio <= 0.89));
+}
+
 function lightsConditions(info, config, retain) {
-  const [thumb, index] = info.fingers;
+  const [thumb, index, ...others] = info.fingers;
   return {
-    thumb: thumb.state === 'ext' || (retain && thumb.state === '?' && info.thumbReach >= 0.10 &&
-      minJoint(thumb) >= 117 && thumb.ratio >= 0.78),
+    thumb: thumb.state === 'ext' || (thumb.state === '?' && info.thumbReach >= (retain ? 0.10 : 0.14) &&
+      minJoint(thumb) >= (retain ? 117 : 122) && thumb.ratio >= (retain ? 0.78 : 0.80)),
     index: index.state === 'ext' || (retain && index.state === '?' &&
       minJoint(index) >= 130 && index.ratio >= 0.84),
-    folded: info.posture.slice(2).map(state => state === 'flex'),
+    folded: others.map(digit => digit.state === 'flex' || (retain && digit.state === '?' &&
+      minJoint(digit) <= 145 && digit.ratio <= 0.87 && digit.palmReach <= 0.24 && digit.tipToPalm <= 0.93)),
     separation: within(info.lSpread, retain ? config.lightsSpreadHold : config.lSpread),
   };
 }
@@ -247,7 +257,7 @@ export function analyzeHands(hands, { aspect = 1, calibration = null, previous =
       ambiguous = true;
       continue;
     }
-    bySide[side] = { ...info, hand, fist: info?.posture.every(state => state === 'flex') ?? false,
+    bySide[side] = { ...info, hand, fist: naturalFist(info),
       scaleDeviation: scaled - 1 };
     if (right) {
       Object.assign(bySide.Right, { directional: directional ?? { valid:false, fingers:[] }, view });
@@ -276,7 +286,8 @@ export function analyzeHands(hands, { aspect = 1, calibration = null, previous =
   if (rightCode !== null && auxiliary !== null) return { ...payload, kind: 'conflict',
     reason: 'Se detectaron dos acciones a la vez.' };
   if (left.fist && rightCode !== null) return { ...payload, kind: 'direction', code: rightCode };
-  if (right.fist && auxiliary !== null) return { ...payload, kind: 'auxiliary', code: auxiliary };
+  if (right.fist && auxiliary !== null) return { ...payload, kind: 'auxiliary', code: auxiliary,
+    ...(left.lightsRetained ? { evidence: 'compatible', reason: 'L compatible. Falta una lectura inequívoca.' } : {}) };
   return { ...payload, kind: 'ambiguous', reason: rightCode !== null ? 'Cierra el puño izquierdo para mover.' :
     auxiliary !== null ? 'Cierra el puño derecho para usar la función auxiliar.' :
       'Ajusta los dedos según el gesto y mantén la otra mano en puño.' };

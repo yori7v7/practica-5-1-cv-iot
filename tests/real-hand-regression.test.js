@@ -35,6 +35,33 @@ test('un pulgar abierto o un dedo adicional levantado no cuentan como puño', ()
   }
 });
 
+test('un pulgar relajado junto a los nudillos cuenta como puño sólo con los cuatro dedos recogidos', () => {
+  for (const [x,y,z] of [[-.32,-.18,.07],[-.30,-.18,.13]]) {
+    const beside = (side, pose = FIST) => {
+      const hand = naturalHand(side, pose, { thumbType: 'folded' });
+      for (let i = 2; i <= 4; i++) {
+        const step = .18 * (i - 1) / 3;
+        hand.world[i].x += x * step;
+        hand.world[i].y += y * step;
+        hand.world[i].z += z * step;
+        hand.landmarks[i].x -= x * step / aspect;
+        hand.landmarks[i].y += y * step;
+        hand.landmarks[i].z += z * step / aspect;
+      }
+      return hand;
+    };
+    const left = beside('Left'), right = beside('Right');
+    const stopped = frame(left, right);
+    assert.equal(stopped.bySide.Right.thumbState, 'ambiguous');
+    assert.equal(stopped.bySide.Left.thumbState, 'ambiguous');
+    assert.equal(stopped.kind, 'stop');
+    assert.equal(stopped.code, 0);
+    assert.equal(frame(left).kind, 'lost');
+    assert.equal(frame(beside('Left', 'FFFFE'), right).leftNeutral, false);
+    assert.equal(frame(left, beside('Right', INDEX)).rightNeutral, false);
+  }
+});
+
 for (const [index, [code, name]] of DIRECTIONS.entries()) {
   test(name + ' tolera articulaciones, inclinación, ruido y variación de tamaño', () => {
     for (const [seed, shapeAspect, leftScale, rightScale] of [[7, 4 / 3, .16, .22], [18, 9 / 16, .12, .15], [34, 2, .24, .13]]) {
@@ -51,6 +78,31 @@ for (const [index, [code, name]] of DIRECTIONS.entries()) {
     }
   });
 }
+
+test('la curvatura moderada del índice funciona en los ocho sectores con muñeca y dedos relajados', () => {
+  for (const [i,[code,name]] of DIRECTIONS.entries()) {
+    for (const options of [
+      { aspect:16/9, scale:.18, tilt:-14, turn:12, seed:1, thumbType:'folded' },
+      { aspect:1, scale:.16, tilt:8, turn:-12, seed:4, thumbType:'across' },
+      { aspect:4/3, scale:.14, tilt:-8, turn:14, seed:7, thumbType:'wrapped' },
+    ]) {
+      const left = neutral('Left', options);
+      const right = naturalHand('Right',INDEX,{...options,direction:i*45,inclinations:{0:[8,55,62],2:[49,95,141]}});
+      const result = analyzeHands([left,right],{aspect:options.aspect});
+      assert.equal(result.bySide.Right.posture[1],'?',name);
+      assert.equal(result.bySide.Right.directional.fingers[1].state,'extendido',name);
+      assert.equal(result.code,code,name);
+    }
+  }
+});
+
+test('un índice curvado no permite otro dedo extendido ni una mano abierta', () => {
+  const left = neutral('Left');
+  for (const pose of ['FEEFF', 'FEFEF', 'EEEEE']) {
+    const right = naturalHand('Right',pose,{direction:180,tilt:-14,turn:12,inclinations:{0:[8,55,62]}});
+    assert.equal(frame(left,right).code,null,pose);
+  }
+});
 
 for (const [name, pose, code, thumbType, inclinations] of [
   ['L', 'EEFFF', 16, 'open', raisedIndex],
@@ -82,6 +134,30 @@ test('rechaza posturas vecinas, pinza separada, V estrecha y mezcla de órdenes'
   const conflict = frame(naturalHand('Left', 'EEFFF'), right);
   assert.equal(conflict.code, null);
   assert.equal(conflict.kind, 'conflict');
+});
+
+test('L permite un pulgar algo curvo y sólo retiene un anular ambiguo cuando sigue recogido', () => {
+  const right = neutral('Right');
+  const bentThumb = naturalHand('Left','EEFFF',{noise:0});
+  for (const [i, x] of [[2,-.52],[3,-.56],[4,-.88]]) {
+    bentThumb.world[i].x = x * .18;
+    bentThumb.landmarks[i].x = .34 - x * .18 / aspect;
+  }
+  const strict = frame(bentThumb,right);
+  assert.equal(strict.bySide.Left.thumbState,'ambiguous');
+  assert.equal(strict.code,16);
+  assert.equal(strict.evidence,undefined);
+  const relaxedRing = naturalHand('Left','EEFFF',{inclinations:{2:[60,120,150]}});
+  assert.equal(frame(relaxedRing,right).code,null);
+  const weak = analyzeHands([relaxedRing,right],{aspect,retainLights:true});
+  assert.equal(weak.bySide.Left.posture[3],'?');
+  assert.equal(weak.code,16);
+  assert.equal(weak.evidence,'compatible');
+  for (const [pose,code] of [['FEEFF',32],['FFEEE',128],['EEEEE',64],['EEFEF',null]]) {
+    const result = analyzeHands([naturalHand('Left',pose),right],{aspect,retainLights:true});
+    assert.equal(result.code,code,pose);
+    assert.equal(result.evidence,undefined);
+  }
 });
 
 test('un índice en una posición intermedia se mantiene ambiguo en vez de producir una dirección', () => {

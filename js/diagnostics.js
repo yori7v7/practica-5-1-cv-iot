@@ -35,12 +35,13 @@ function handRows(analysis, side, control) {
     ['Lateralidad detectada', laterality[raw] ?? '—'],
     ['Puntuación de lateralidad', fixed(score)],
     ...fingerNames.map((name, i) => [name, (postures[hand?.posture[i]] ?? '—') +
-      (i === 0 ? thumbDetails[hand?.thumbState] ?? '' : '')]),
+      (i === 0 && hand?.fist && hand.thumbState === 'ambiguous' ? ' · compacto para puño' :
+        i === 0 ? thumbDetails[hand?.thumbState] ?? '' : '')]),
     ['Gesto candidato', actual === null && hand?.fist ? 'Puño' : commandLabel(actual)],
     ['Gesto estable', commandLabel(stable)],
     ['Motivo de rechazo', rejection],
     ['Estabilidad acumulada', analysis?.kind === 'stop' ? '0 ms · DETENER inmediato' :
-      hasAction ? fixed(control.elapsedMs, 0, ' ms') : '—'],
+      hasAction ? fixed(control.elapsedMs, 0, ' ms') + (analysis.evidence === 'compatible' ? ' · en pausa' : '') : '—'],
   ];
   if (side === 'Right') {
     const { shape, view } = rightGeometry(analysis);
@@ -121,7 +122,7 @@ function circularRange(samples, key) {
   return fixed(values[start], 1, '°') + ' a ' + fixed(values[end], 1, '°') + (start > end ? ' pasando por 0°' : '');
 }
 
-function measurement(analysis, control) {
+function measurement(analysis, control, operation) {
   const { Right: right, Left: left } = analysis.bySide;
   const { shape, view } = rightGeometry(analysis);
   const names = { ambiguous: 'AMBIGUO', lost: 'SIN SEGUIMIENTO COMPLETO', conflict: 'CONFLICTO' };
@@ -131,7 +132,7 @@ function measurement(analysis, control) {
     candidate, stable,
     rightIndividual: analysis.rightCode === null ? 'SIN CANDIDATO' : commandLabel(analysis.rightCode),
     sector: analysis.angularSector === null ? null : commandLabel(analysis.angularSector),
-    outcome: analysis.kind === 'lost' && stable === 'DETENER' ? 'DETENER · seguimiento incompleto' : candidate,
+    outcome: operation,
     source: shape?.source,
     rightMeasures: shape?.fingers.map(finger => finger && ({
       state: finger.state, ratio: finger.ratio, advance: finger.advance, depth: finger.depth,
@@ -226,7 +227,9 @@ export class Diagnostics {
     if (this.capture && analysis && !force) {
       const { start, end, samples } = this.capture;
       const at = performance.now();
-      if (at >= start && at < end && samples.length < 120) samples.push(measurement(analysis, control));
+      if (at >= start && at < end && samples.length < 120) {
+        samples.push(measurement(analysis, control, context?.operation));
+      }
     }
     if (!this.ui.get('diagnostics').open) return;
     if (!force && now - this.lastRender < 150) return;
