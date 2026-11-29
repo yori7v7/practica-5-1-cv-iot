@@ -2,9 +2,32 @@
 
 **Laboratorio de visión por computadora — Actividad 5.1**
 
+**Aplicación pública** · [yori7v7.github.io/practica-5-1-cv-iot/](https://yori7v7.github.io/practica-5-1-cv-iot/)
+
 Tecnológico Nacional de México, Campus Pachuca · Implementación de Soluciones IoT
 
 Reconoce dos manos y convierte gestos en intenciones de control. La cámara, la inferencia, el cálculo geométrico y el dibujo de los landmarks se ejecutan en el navegador. La práctica empieza en modo local. El transporte remoto se reserva para un ensayo autorizado desde GitHub Pages, con el hardware desconectado.
+
+## Estado final del proyecto
+
+El desarrollo funcional se cerró en la revisión estable `b55417a`. La aplicación está publicada mediante HTTPS en GitHub Pages, alternativa a Vercel autorizada por el docente según confirmó el operador. [Despliegue de la revisión funcional](https://github.com/yori7v7/practica-5-1-cv-iot/actions/runs/46197496630)
+
+- **Pruebas automatizadas.** 115 de Node y 25 de Playwright. **140 aprobadas**, 0 fallos y 0 omisiones en la versión estable. El cierre documental registra esos resultados previos.
+- **Validación humana en laptop y computadora de escritorio.** El operador comprobó en la aplicación pública la cámara, la calibración, el joystick y el seguimiento de 21 landmarks por mano, 42 en total. Los 13 gestos reconocidos comprenden ocho direcciones con el índice derecho, LUCES, VELOCIDAD, CLAXON y DEMO_ORIGINAL con la mano izquierda, y DETENER con ambos puños.
+- **Teléfono físico.** En modo local se verificaron ambas manos, DETENER y la vista previa direccional. El control remoto desde el teléfono quedó fuera del ensayo.
+- **Integración real con AWS.** Durante el ensayo estuvieron disponibles FastAPI y Amazon RDS para MySQL. Se comprobó el acceso de comprador a la unidad `RC-IOT-001`, la conexión WSS, el armado remoto y el envío de solicitudes HTTP POST. Quedaron documentados HTTP aceptado y evento WSS compatible para AVANZAR, AVANZAR_DERECHA y DETENER, incluido un DETENER tras pérdida de seguimiento.
+- **Observación independiente.** Postman Desktop recibió eventos WSS de desplazamientos, LUCES, VELOCIDAD y DETENER desde otra computadora. La reconexión se realizó con un ticket nuevo de un solo uso. Se observó la interfaz de pausa por ambigüedad. El ciclo completo de recuperación remota mediante ambos puños quedó sin documentar.
+- **Alcance del ensayo.** El hardware permaneció físicamente desconectado. DEMO_ORIGINAL se reconoció localmente y quedó bloqueado para envío remoto. Las respuestas HTTP y los eventos WSS documentan el flujo lógico de los comandos, con la actuación mecánica fuera del alcance. [Matriz final de pruebas](docs/pruebas.md#matriz-consolidada-de-resultados-finales) · [Guía de integración y observador WSS](docs/integracion-control.md)
+
+### Limitaciones observadas
+
+Las transiciones bruscas pueden interrumpir temporalmente el seguimiento. Algunas posturas laterales e inferiores requieren mayor precisión de muñeca. La computadora de escritorio mostró mejor rendimiento que la laptop. La carga de procesamiento puede afectar la continuidad de la inferencia, sin evidencia para atribuir las dificultades a una sola causa de hardware.
+
+La validación no cuantificó la tasa de falsos positivos ni midió exhaustivamente la latencia. La correlación individual HTTP y WSS se documentó para los tres comandos indicados. La actuación mecánica y el control remoto desde el teléfono quedaron fuera del ensayo.
+
+### Entrega académica
+
+El informe reúne la portada institucional, el desarrollo, la arquitectura, la tabla de gestos, las evidencias reales, las pruebas móviles, los resultados, las limitaciones, las conclusiones y las referencias. El operador preparó también las conclusiones para su publicación en Classroom. [Documento académico en PDF](https://drive.google.com/file/d/1Akl9dIQbCfOU58UkNSDzdThYaFl-vPP9/view?usp=sharing)
 
 ## Inicio local en Windows PowerShell 5.1
 
@@ -151,7 +174,7 @@ Los cambios frente a la versión inicial, sus regresiones y el procedimiento par
 | **PAUSADO** | Ambigüedad con ambas manos seguidas. DETENER tiene prioridad y las demás órdenes permanecen bloqueadas. |
 | **ERROR** | Se retiró el permiso operativo. Corregir la causa y habilitar manualmente para volver a enviar. |
 
-Un gesto necesita **250 ms** de estabilidad. Las funciones necesitan una transición de la mano izquierda a puño neutral durante 250 ms antes de repetirse. El desplazamiento sólo se emite en transiciones estables. Pérdida, conflicto o ambigüedad durante **200 ms** desarman el envío y activan la decisión de parada. Ambos puños, el botón y **Esc** solicitan DETENER inmediatamente. La parada manual bloquea la reactivación con el mismo gesto sostenido. Se agrupan pulsaciones repetidas de STOP dentro de 350 ms cuando no hubo otra orden.
+Un gesto necesita **250 ms** de estabilidad. Las funciones necesitan una transición de la mano izquierda a puño neutral durante 250 ms antes de repetirse. El desplazamiento sólo se emite en transiciones estables y requiere seguimiento de ambas manos. El límite lógico de **200 ms** activa la decisión de parada ante pérdida de seguimiento, conflicto o ambigüedad. La pérdida y el conflicto desarman. La ambigüedad puede activar una pausa recuperable bajo las condiciones descritas abajo y desarma cuando esas condiciones no se cumplen. Ambos puños, el botón y **Esc** solicitan DETENER inmediatamente. La parada manual bloquea la reactivación con el mismo gesto sostenido. Se agrupan pulsaciones repetidas de STOP dentro de 350 ms cuando no hubo otra orden.
 
 El controlador serializa los POST y descarta nuevas intenciones mientras existe otro envío. Si DETENER llega durante un POST, invalida su resultado visual, retiene sólo una parada y espera el término de la petición anterior o su timeout. Un aborto local o un timeout deja incertidumbre sobre lo que recibió el servidor. El navegador no puede garantizar el orden de llegada tras un timeout. WSS conectado, HTTP aceptado y evento compatible son observaciones diferentes. El cierre de la página puede interrumpir el intento de parada.
 
@@ -159,7 +182,7 @@ El modo remoto exige comprador, unidad 1 autorizada y activa, catálogo efectivo
 
 En modo remoto `DEMO_ORIGINAL` se reconoce y se muestra como no disponible. Si hay un desplazamiento previo, se solicita DETENER por el canal permitido. El código 64 queda bloqueado en el controlador y en el cliente HTTP, incluso si aparece en un catálogo. Las DEMOS programadas quedan fuera de esta actividad.
 
-En el laboratorio con hardware desconectado, una ambigüedad de **200 ms** puede causar una pausa recuperable si se conservan ambas manos y las órdenes anteriores ya se resolvieron. Para reanudar, el DETENER de la pausa necesita aceptación HTTP y un único evento WSS compatible al cerrar la ventana de correlación. A partir de ese momento, mantén ambos puños **1 s** continuo en cuadros recientes. La pausa vence a los **10 s** desde su inicio. Pérdida real de una mano, conflicto, fallos o vencimiento exigen armado manual. La aceptación y el evento acreditan recepción lógica. La prueba física queda fuera de este laboratorio.
+En el laboratorio con hardware desconectado, una ambigüedad de **200 ms** puede causar una pausa recuperable si el envío estaba armado, ambas manos siguen verificadas en fotogramas recientes, las órdenes anteriores ya se resolvieron y el canal permite solicitar DETENER. Para reanudar, el DETENER de la pausa necesita aceptación HTTP y un único evento WSS compatible al cerrar la ventana de correlación. A partir de ese momento, mantén ambos puños **1 s** continuo en cuadros recientes. La pausa vence a los **10 s** desde su inicio. Pérdida real de una mano, conflicto, fallos o vencimiento exigen armado manual. La aceptación y el evento acreditan recepción lógica. La prueba física queda fuera de este laboratorio.
 
 Un aviso breve sin cuadro nuevo deja únicamente la última vista previa discontinua hasta los **100 ms** desde la muestra. El hueco no agrega tiempo de confirmación. Si un cuadro nuevo pierde el seguimiento, la vista previa se retira.
 
@@ -191,14 +214,11 @@ La comparación conserva el timestamp exacto entre HTTP y WSS, además de unidad
 
 La cámara solicita video sin audio. Los cuadros permanecen en memoria del navegador y la página carga el modelo localmente. Los textos remotos se insertan con `textContent`. Contraseña, token y ticket se usan transitoriamente. El navegador aplica sus controles normales de cámara, TLS y CORS. El programa mantiene la sesión en memoria y separa la salud de FastAPI del diagnóstico RDS. Una API inaccesible deja RDS **Sin verificar**.
 
-La matriz registra los resultados de Node y Chrome y las observaciones del operador sobre `b6c31ca` y `58b9227`. La comodidad de la versión corregida y las pruebas contra AWS siguen pendientes. [Matriz de pruebas](docs/pruebas.md) · [Guía de integración](docs/integracion-control.md)
+La matriz separa los ensayos automatizados con fixtures, la validación humana y las observaciones de la integración real con AWS. Las secciones históricas conservan los resultados de revisiones anteriores como antecedentes. [Matriz consolidada](docs/pruebas.md#matriz-consolidada-de-resultados-finales)
 
-## GitHub Pages después de la autorización
+## Configuración de GitHub Pages
 
-1. Usa el repositorio independiente `yori7v7/practica-5-1-cv-iot` y publica la rama `main` del laboratorio.
-2. En **Settings → Pages**, selecciona **Deploy from a branch**, `main` y `/(root)`. Conserva `.nojekyll` y las rutas relativas a los recursos. Confirma HTTPS.
-3. Abre `https://yori7v7.github.io/practica-5-1-cv-iot/`. Revisa el JS, CSS, WASM y el modelo antes de probar cámara. La URL comparte con CONTROL el origen `https://yori7v7.github.io` que autoriza 4.3. El acceso remoto en localhost queda fuera del contrato CORS productivo.
-4. Ejecuta primero las pruebas de cámara locales y luego, con autorización y el hardware desconectado, los procedimientos REST/WSS descritos en la matriz. [Publicación desde rama](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+El repositorio independiente `yori7v7/practica-5-1-cv-iot` publica por HTTPS desde `main` y `/(root)` mediante **Deploy from a branch**. `.nojekyll` y las rutas relativas permiten servir JavaScript, CSS, WASM y el modelo desde el subdirectorio del proyecto. La URL comparte con CONTROL el origen `https://yori7v7.github.io` autorizado por 4.3. El acceso remoto en localhost queda fuera del contrato CORS productivo. [Publicación desde rama](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## Créditos académicos
 

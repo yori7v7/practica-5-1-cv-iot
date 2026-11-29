@@ -1,8 +1,33 @@
 # Matriz de pruebas y evidencias
 
+## Matriz consolidada de resultados finales
+
+El cierre corresponde a la versión funcional `b55417a`. Los resultados humanos y de AWS proceden de los ensayos confirmados por el operador. «Parcial» indica que sólo se observó una parte del caso. Las cifras de Node y Playwright corresponden a la ejecución previa sobre la versión estable. [Informe académico con evidencias reales](https://drive.google.com/file/d/1Akl9dIQbCfOU58UkNSDzdThYaFl-vPP9/view?usp=sharing)
+
+| Prueba | Entorno y tipo de evidencia | Resultado observado | Estado y alcance | Evidencia |
+| --- | --- | --- | --- | --- |
+| Suites de la versión estable | Node y Playwright, con fixtures, cámara sintética y dobles según el caso | **115 Node + 25 Playwright = 140 aprobadas**, 0 fallos y 0 omisiones. | Aprobada · cobertura automatizada | [Detalle automatizado](#resultados-de-las-pruebas-automatizadas) |
+| A · Cámara, calibración y seguimiento | Validación humana en laptop y computadora de escritorio desde la aplicación pública | Cámara, calibración, joystick y 21 landmarks por mano, 42 con ambas manos. | Validada en los equipos del ensayo | Informe académico |
+| A · Catálogo de gestos | Validación humana | Ocho direcciones con el índice derecho. LUCES, VELOCIDAD, CLAXON y DEMO_ORIGINAL con la izquierda. DETENER con ambos puños. | Reconocimiento funcional de los 13 gestos | Informe académico · [Catálogo](../README.md#catálogo-definitivo) |
+| B · Acceso y armado remoto | Ensayo real con AWS | FastAPI y Amazon RDS para MySQL disponibles durante el ensayo. Autenticación de comprador para `RC-IOT-001`, conexión WSS, armado remoto y envío HTTP POST. | Validada en el ensayo | Informe académico |
+| B · Aceptación HTTP y evento WSS | Ensayo real en la unidad `RC-IOT-001` | AVANZAR (1), AVANZAR_DERECHA (9) y DETENER (0) con aceptación HTTP y un evento WSS compatible documentados. | Parcial respecto al catálogo · tres comandos con evidencia individual | Informe académico |
+| B · Observador y reconexión WSS | Postman Desktop independiente en otra computadora | Recibió múltiples eventos reales de desplazamientos, LUCES, VELOCIDAD y DETENER. Reconectó con un ticket nuevo de un solo uso. | Validada la recepción. La observación de eventos por sí sola no completa la correlación individual de todos los comandos. | Informe académico · [Guía WSS](integracion-control.md#observador-wss-independiente) |
+| B · DEMO_ORIGINAL | Reconocimiento humano en local y protección del controlador | Palma izquierda abierta reconocida localmente. El código 64 permanece bloqueado para envío remoto. | Validada en el alcance local | Informe académico · [Transporte automatizado](../tests/transport.test.js) |
+| C · DETENER y pérdida de seguimiento | Ensayo real con ambas manos obligatorias para operar | Se observó el desarmado al perder el seguimiento y quedó documentado un DETENER aceptado por HTTP con un evento WSS compatible. | Validada la parada lógica | Informe académico |
+| C y D · Tiempos, prioridad y rearme | Pruebas automatizadas con tiempos controlados y dobles | Se verificaron 250 ms de confirmación, histéresis de 5°, límite lógico de 200 ms ante pérdida o ambigüedad, prioridad de DETENER y rearme manual cuando corresponde. | Aprobada en cobertura automatizada. El ensayo real carece de una medición exhaustiva de latencia. | [Control](../tests/control.test.js) · [Pausa](../tests/pause-control.test.js) · [Geometría](../tests/geometry.test.js) |
+| D · Pausa recuperable por ambigüedad | Interfaz observada en el ensayo real y recuperación ejercitada con dobles | Se observó la interfaz de pausa. El ciclo remoto completo de recuperación mediante ambos puños no quedó documentado en el ensayo real. | Parcial en AWS · cobertura aislada del ciclo | Informe académico · [Playwright](../tests/browser.spec.js) |
+| E · GitHub Pages y teléfono físico | Publicación HTTPS y validación humana en modo local | Cámara y reconocimiento desde el sitio público. En el teléfono se verificaron ambas manos, DETENER y la vista previa direccional. | Validada en modo local. El control remoto desde el teléfono no se realizó. | Informe académico · [Despliegue funcional](https://github.com/yori7v7/practica-5-1-cv-iot/actions/runs/46197496630) |
+| Actuación mecánica | Ensayo con hardware físicamente desconectado | HTTP y WSS acreditan el flujo lógico observado. | Fuera del alcance · movimiento mecánico sin comprobar | Informe académico |
+
+### Limitaciones del ensayo
+
+- Las transiciones bruscas pueden provocar pérdida temporal de seguimiento. Algunas posturas laterales e inferiores requieren mayor precisión de muñeca.
+- Se observó mejor rendimiento en la computadora de escritorio que en la laptop. La carga puede afectar la continuidad de la inferencia. El ensayo no aisló el hardware como causa única.
+- El ensayo no produjo una tasa estadística de falsos positivos ni una medición exhaustiva de latencia. La evidencia individual de aceptación HTTP y evento WSS compatible cubre los tres comandos de la matriz. El control remoto móvil y el movimiento mecánico quedaron fuera del ensayo.
+
 ## Resultados de las pruebas automatizadas
 
-Entorno de esta ejecución: Windows, Node v24.22.0, Playwright 1.58.2 y Chrome 158.0.8127.89. Los fixtures usan landmarks sintéticos y credenciales ficticias. El ensayo de navegador con la URL prevista interceptó la página y sustituyó los transportes. La prueba de cámara con MediaPipe usó la señal sintética de Chrome y modelos reales servidos en localhost. El observador Node negoció WebSocket con un doble en loopback.
+El entorno registrado fue Windows con Node v24.22.0, Playwright 1.58.2 y Chrome 158.0.8127.89. Los fixtures usan landmarks sintéticos y credenciales ficticias. El ensayo automatizado de navegador interceptó la URL pública y sustituyó los transportes. La prueba de cámara con MediaPipe usó la señal sintética de Chrome y modelos reales servidos en localhost. El observador Node negoció WebSocket con un doble en loopback. Las observaciones con personas, teléfono físico, AWS y Postman se registran arriba.
 
 | Prueba | Procedimiento | Resultado esperado | Resultado observado | Estado | Evidencia |
 | --- | --- | --- | --- | --- | --- |
@@ -15,17 +40,16 @@ Entorno de esta ejecución: Windows, Node v24.22.0, Playwright 1.58.2 y Chrome 1
 | Flujo navegador | Chrome con detector de prueba, Fetch y WebSocket dobles. | Calibración, 42 landmarks sintéticos, modo local, sesión, habilitación, parada y supervisión ante fallos. | Hubo 42 landmarks sintéticos, correlación compatible, tickets nuevos y rearme manual. Se verificó el desarme al cambiar revisión, detectar despacho inseguro, ocultar la página o perder red. | Aprobada con dobles | [Prueba integral aislada](../tests/browser.spec.js) |
 | Interfaz | Chrome 1440×950, 390×844, 844×390 y 320×640. | Sin desbordamiento. Acceso por Tab, foco visible y Esc con aviso de parada. | Los cuatro tamaños conservaron el ancho. El foco se encontró en el botón y Esc produjo el aviso de DETENER local. | Aprobada en Chrome | [Pruebas responsivas](../tests/browser.spec.js) |
 | Privacidad y secretos | Revisar fuentes propias y observar red/almacenamiento durante la prueba. | Cámara en memoria, recursos locales, sesión fuera de almacenamiento persistente. | La prueba de cámara en localhost no hizo solicitudes externas. Sesión y clave ficticias no quedaron en almacenamiento de la página. Se revisaron los archivos para detectar secretos. | Aprobada en el alcance local | [Pruebas Chrome](../tests/browser.spec.js) · [Aplicación](../js/app.js) |
-| A · Cámara humana y lateralidad | Ejecutar el procedimiento A. | 21 puntos por mano visible en escritorio y confirmación de espejo. | El operador observó 21 puntos por mano y seguimiento estable antes de la corrección. Falta repetir el procedimiento con esta versión. | Parcial | Reporte del operador |
-| B · Catálogo efectivo y WSS independiente | Ejecutar B con comprador, unidad 1 y observador autorizado. | Un POST por transición permitida y evento correlacionable. 64 local. | Pendiente de AWS y fase autorizada. | Pendiente | Tabla B y eventos redactados |
-| C · Prioridad y parada | Ejecutar C con cambios de postura. | STOP oportuno, un envío por transición y estado claro. | Con cobertura sintética. Pendiente de manos humanas y ensayo remoto autorizado. | Pendiente | Cronología de C |
-| D · Errores reales observables | Ejecutar D con fallos aislados o navegador autorizado. | Desarme y rearme manual con alcance de STOP visible. | Dobles aprobados. Pendiente de operador. | Pendiente | Cronología de D |
-| E · HTTPS y dispositivos | Ejecutar E después de autorizar publicación. | Página estática HTTPS, permisos y ajuste de video en dispositivos reales. | Chrome local verificado. Pendiente de GitHub Pages y dispositivos reales. | Pendiente | Capturas y versiones de E |
 
-La implementación inicial `e277c26` registró **41 pruebas Node** y **7 pruebas Playwright** aprobadas, sin fallos ni omisiones. Para reproducir las pruebas actuales, usar `npm.cmd ci`, `npm.cmd test` y `npm.cmd run test:browser -- --retries=0`. Detener el servidor local antes de la suite de Chrome.
+Para reproducir las pruebas, usar `npm.cmd ci`, `npm.cmd test` y `npm.cmd run test:browser -- --retries=0`. Si el servidor local ocupa el puerto 4173, detenerlo o asignar otro puerto de pruebas con `CV_TEST_PORT`.
 
-## Corrección de calibración y gestos
+## Antecedentes técnicos de las correcciones
 
-El operador confirmó cámara, detección de ambas manos, 21 landmarks por mano y seguimiento visual con cambios de posición y rotación. También reportó un bloqueo en el paso del puño izquierdo y dificultad para reconocer los gestos auxiliares. La verificación individual con cámara humana de los 13 comandos sigue pendiente.
+Estas notas describen revisiones previas. Sus cifras y estados corresponden a cada etapa. El estado al cierre figura en la [matriz consolidada](#matriz-consolidada-de-resultados-finales). La implementación inicial `e277c26` registró **41 pruebas Node** y **7 pruebas Playwright** aprobadas, sin fallos ni omisiones.
+
+### Corrección de calibración y gestos
+
+En esa etapa el operador confirmó cámara, detección de ambas manos, 21 landmarks por mano y seguimiento visual con cambios de posición y rotación. También reportó un bloqueo en el paso del puño izquierdo y dificultad para reconocer los gestos auxiliares. La verificación individual por cámara aún estaba abierta en esa revisión.
 
 - Con el código inicial y un puño izquierdo sintético de 21 puntos con el pulgar al lado de los nudillos, el pulgar se clasificaba como extendido. La calibración requería que los cinco dedos devolvieran flexión exactamente en cada muestra. La versión corregida reconoce esa variante y la prueba sigue rechazando un pulgar claramente abierto.
 - Una caída breve de la puntuación de lateralidad eliminaba todas las muestras del paso. Se reprodujo que la versión inicial quedaba en el paso izquierdo después de una interrupción breve. La nueva captura conserva el avance durante interrupciones cortas y excluye el tiempo inválido. También se comprobó que la implementación anterior anclaba la dirección al primer fotograma y borraba la captura al superar 12°.
@@ -49,11 +73,11 @@ El operador confirmó cámara, detección de ambas manos, 21 landmarks por mano 
 | Regresiones anatómicas | Fixtures articulados con ruido, inclinación, escalas, proporciones y espejo | Puños, ocho direcciones y cuatro auxiliares. Rechazo de poses vecinas y ambiguas. | 21 casos nuevos de geometría y calibración aprobados. | Aprobada con sintéticos | [Regresiones](../tests/real-hand-regression.test.js) |
 | DETENER y muestra ambigua | Introducir un cuadro ambiguo durante ambos puños | Un único DETENER local, inmediato desde el primer reconocimiento. | Un solo DETENER registrado. | Aprobada con sintéticos | [Control](../tests/control.test.js) |
 | Diagnóstico | Chrome a 320 px, cámara de prueba y detector doble | Panel plegado al abrir, progreso y errores visibles, candidato preliminar sin envío y reporte textual copiable. | Probado con portapapeles y con selección de texto cuando el permiso se rechaza. | Aprobada con dobles | [Chrome](../tests/browser.spec.js) |
-| Revalidación con el operador | Recargar Chrome, repetir las cuatro poses y probar cada gesto en local | Puños naturales aceptados y gestos reproducibles. | Pendiente tras la corrección. | Pendiente | Reporte textual opcional del diagnóstico |
+| Revalidación con el operador | Recargar Chrome, repetir las cuatro poses y probar cada gesto en local | Puños naturales aceptados y gestos reproducibles. | Se difirió al cierre de esa etapa. | Antecedente | [Validación final](#matriz-consolidada-de-resultados-finales) |
 
 La corrección se verificó con **63 pruebas Node** y **8 pruebas Playwright**, sin fallos ni omisiones. Las 22 pruebas Node nuevas cubren anatomía, calibración y el filtro de duplicados. La prueba Playwright nueva comprueba el diagnóstico y la previsualización local. La prueba de cámara de Chrome sigue usando video sintético con el detector real. No se ejecutaron ensayos productivos ni pruebas humanas nuevas.
 
-## Segunda corrección direccional y de gestos auxiliares
+### Segunda corrección direccional y de gestos auxiliares
 
 **Observación del operador.** El seguimiento continuó funcionando. En el segundo ensayo humano se observó inversión izquierda/derecha, dificultades laterales e inferiores, L intermitente y OK ocasionalmente clasificado como palma abierta. V, palma abierta y avance funcionaron. El operador también observó que el centro visual no indicaba DETENER al cerrar ambos puños.
 
@@ -78,11 +102,11 @@ La corrección se verificó con **63 pruebas Node** y **8 pruebas Playwright**, 
 | Referencia lateral, doble orientación y ocho sectores con muñeca completa | Regresiones aprobadas con ejes explícitos, escala, postura compacta, aspecto y pulgar variable. | [Node](../tests/gesture-second.test.js) |
 | OK, separación de palma abierta, auxiliares y L | Aprobados contacto moderado, exclusión de 64 con evidencia de pinza, proyección ambigua, conservación de V y límite de L. | [Node](../tests/gesture-second.test.js) |
 | Centro DETENER, Canvas, espejo y captura 3 + 2 | El centro indica el código 0. El Canvas cambia de lado con el video y mantiene la orden física. El reporte excluye el período de preparación. La L con fluctuaciones se emite una sola vez. | [Chrome aislado](../tests/browser.spec.js) |
-| Validación con manos humanas y AWS | Pendientes después de la corrección. | Reporte del operador y captura diagnóstica al repetir la prueba |
+| Validación con manos humanas y AWS | Quedó para etapas posteriores. | [Validación final](#matriz-consolidada-de-resultados-finales) |
 
 Resultado de la segunda corrección: **78 pruebas Node** y **10 pruebas Playwright**, sin fallos ni omisiones. Se mantuvieron las 63 pruebas Node y las 8 Playwright anteriores, con la adaptación del caso de origen espejado para usar el ajuste explícito. Se añadieron 15 casos Node y 2 de navegador. Playwright usó el puerto 4174 para dejar disponible el servidor de trabajo del operador en 4173.
 
-## Afinación direccional basada en el reporte humano
+### Afinación direccional basada en el reporte humano
 
 El operador confirmó LUCES, VELOCIDAD, CLAXON, DEMO_ORIGINAL, DETENER y las tres direcciones superiores. También confirmó que la inversión horizontal había desaparecido. Las observaciones de las cinco capturas y los seis resúmenes diagnósticos provienen del operador y del análisis visual aportado. No se inspeccionaron los archivos originales ni hubo acceso a coordenadas crudas.
 
@@ -104,11 +128,11 @@ La dirección se calculó sólo con puntos de imagen corregidos por aspecto. Las
 
 Resultado automatizado de la afinación: **87 pruebas Node y 11 Playwright**, sin fallos ni omisiones. Se sumaron nueve casos Node y uno de Chrome. En el flujo REST/WSS simulado también se comprobó que, incluso con sesión y catálogo válidos en el doble, una sola derecha mantiene deshabilitado el armado y no genera movimientos.
 
-Para validar con el operador, recarga Chrome y repite la calibración con el índice casi horizontal en el paso derecho. Prueba primero las cinco direcciones con sólo la derecha y observa la vista previa, el ángulo y la postura. Después repítelas con el puño izquierdo para verificar el resultado operativo local. Comprueba igualmente las tres direcciones superiores, las cuatro auxiliares y DETENER. El segundo paso de esta validación humana queda pendiente.
+El protocolo de esa etapa consistía en repetir la calibración con el índice casi horizontal en el paso derecho, observar las cinco direcciones con sólo la derecha y repetirlas con el puño izquierdo. También contemplaba comprobar las direcciones superiores, las cuatro auxiliares y DETENER. El segundo paso se difirió en esa etapa.
 
-## Pulido de gestos y estabilidad visual
+### Pulido de gestos y estabilidad visual
 
-El operador confirmó los 13 comandos en `b6c31ca`. Informó fluctuaciones breves en LUCES, rigidez en algunos desplazamientos y ajustes ocasionales para cerrar ambos puños. Las regresiones sintéticas verifican tres causas en código. La tolerancia de LUCES seguía exigiendo tres dedos genéricamente flexionados, la brújula usaba el candidato de cada cuadro y el plazo ante ambigüedad comenzaba después de expirar la tolerancia de L. La posición del pulgar también podía impedir un puño, incluso con los cuatro dedos largos recogidos. Queda pendiente confirmar la frecuencia de cada condición con la cámara del operador.
+El operador confirmó los 13 comandos en `b6c31ca`. Informó fluctuaciones breves en LUCES, rigidez en algunos desplazamientos y ajustes ocasionales para cerrar ambos puños. Las regresiones sintéticas verifican tres causas en código. La tolerancia de LUCES seguía exigiendo tres dedos genéricamente flexionados, la brújula usaba el candidato de cada cuadro y el plazo ante ambigüedad comenzaba después de expirar la tolerancia de L. La posición del pulgar también podía impedir un puño, incluso con los cuatro dedos largos recogidos. Esa etapa no midió la frecuencia de cada condición con la cámara del operador.
 
 | Medida | `b6c31ca` | Pulido |
 | --- | --- | --- |
@@ -120,9 +144,9 @@ El operador confirmó los 13 comandos en `b6c31ca`. Informó fluctuaciones breve
 
 Node conserva los 87 casos de referencia y añade 7. Playwright conserva los 11 de referencia, adapta la secuencia de LUCES para comprobar que la evidencia compatible no acredita los 250 ms y añade 1 caso para la brújula. Resultado **94 Node y 12 Playwright**, 106 en total, con cero fallos y cero omisiones. Las pruebas de transporte y de red usan dobles aislados. El detector real se cargó con la cámara de prueba de Chrome.
 
-**Validación humana pendiente del pulido.** Recarga Chrome en el servidor local, inicia la cámara y calibra. Mantén la L cinco segundos con el puño derecho neutral y verifica una entrada en el registro. Haz neutral y repite. Prueba las ocho direcciones con el índice relajado, mantén las inferiores varios segundos y alterna dos direcciones. Cierra ambos puños sin apretar y comprueba DETENER y el centro de la brújula. Repite V, OK y palma abierta. Durante una dirección, retira una mano y verifica que se apaga la flecha, sigue disponible la vista previa y el control indica DETENER al cumplirse el plazo de pérdida.
+**Protocolo de revalidación de esa etapa.** Recarga Chrome en el servidor local, inicia la cámara y calibra. Mantén la L cinco segundos con el puño derecho neutral y verifica una entrada en el registro. Haz neutral y repite. Prueba las ocho direcciones con el índice relajado, mantén las inferiores varios segundos y alterna dos direcciones. Cierra ambos puños sin apretar y comprueba DETENER y el centro de la brújula. Repite V, OK y palma abierta. Durante una dirección, retira una mano y observa la diferencia entre la vista previa y el control operativo al cumplirse el plazo de pérdida.
 
-## Recuperación de la vista previa y de la postura direccional
+### Recuperación de la vista previa y de la postura direccional
 
 El operador confirmó que los 13 comandos seguían funcionando en `58b9227` y reportó que algunas direcciones exigían posturas más rígidas. También reportó una lectura individual de AVANZAR a 357° con la izquierda ausente y la brújula apagada. El mismo caso, inyectado con puntos sintéticos en Chrome, encendió la celda en `b6c31ca`, quedó apagado en `58b9227` y volvió a encenderla como vista previa en la corrección. El comando solicitado permaneció vacío en las tres ejecuciones.
 
@@ -139,11 +163,13 @@ La diferencia de anatomía reproducible fue el veto añadido al rescate del pulg
 
 Los 121 casos se ejecutaron con los mismos landmarks sobre las tres versiones. En una secuencia direccional aparte, las tres confirmaron a **250 ms** y detuvieron a **200 ms** de la primera pérdida. Estos casos identifican la diferencia de código y no reproducen las manos del operador.
 
-**Suites finales.** 95 pruebas Node y 13 Playwright, 108 aprobadas, 0 fallos y 0 omisiones. La nueva prueba de navegador verifica las ocho flechas con sólo la mano derecha, el primer cuadro válido, la desaparición de la indicación, el centro de DETENER y la ausencia de solicitudes a partir de la vista previa.
+**Suites de esa revisión.** 95 pruebas Node y 13 Playwright, 108 aprobadas, 0 fallos y 0 omisiones. La nueva prueba de navegador verifica las ocho flechas con sólo la mano derecha, el primer cuadro válido, la desaparición de la indicación, el centro de DETENER y la ausencia de solicitudes a partir de la vista previa.
 
-**Validación humana pendiente.** Recarga Chrome. Prueba las ocho flechas con sólo la derecha y comprueba que el borde discontinuo acompaña la vista previa. Repite con el puño izquierdo relajado y comprueba la confirmación. Retira cada mano por separado. Verifica el centro con ambos puños y repite LUCES, V, OK y palma abierta.
+**Protocolo de revalidación de esa etapa.** Prueba las ocho flechas con sólo la derecha y comprueba que el borde discontinuo acompaña la vista previa. Repite con el puño izquierdo relajado y comprueba la confirmación. Retira cada mano por separado. Verifica el centro con ambos puños y repite LUCES, V, OK y palma abierta.
 
 ## Procedimientos académicos A–E
+
+Los siguientes pasos sirven para reproducir la actividad. El alcance observado de cada ensayo se registra en la [matriz consolidada](#matriz-consolidada-de-resultados-finales).
 
 ### A · Ambas manos y encuadre
 
@@ -157,18 +183,13 @@ Los 121 casos se ejecutaron con los mismos landmarks sobre las tres versiones. E
 
 En el ensayo controlado, una cadencia de 80 ms con avisos de espera a los 70 ms reiniciaba la confirmación anterior aunque los cuadros nuevos fueran válidos. La preparación actual conserva la evidencia entre cuadros válidos separados por hasta 100 ms y espera el siguiente cuadro si llega un aviso. Un cuadro nuevo con postura inválida rompe la secuencia. Los tiempos de muestreo y fin de inferencia se usan por separado. La antigüedad se calcula desde el muestreo. Los resultados de esta simulación no miden el rendimiento de la cámara del operador.
 
-1. Espera autorización, publicación HTTPS y disponibilidad de AWS. Mantén todo el hardware desconectado. Entra como comprador titular de unidad 1, `RC-IOT-001`, Mini RC Forklift HJ2025-1D.
-2. Verifica diagnóstico reciente `sin_dispositivo` o `inhibido` y catálogo efectivo con DETENER. Si una capacidad falta, déjala pendiente sin cambiar permisos. Conecta el observador con ticket propio usando la [guía WSS](integracion-control.md#observador-wss-independiente).
+1. Usa el sitio HTTPS publicado durante un ensayo autorizado con AWS disponible. Mantén todo el hardware desconectado. Entra como comprador titular de unidad 1, `RC-IOT-001`, Mini RC Forklift HJ2025-1D.
+2. Verifica diagnóstico reciente `sin_dispositivo` o `inhibido` y catálogo efectivo con DETENER. Si falta una capacidad, regístralo y conserva los permisos existentes. Conecta el observador con ticket propio usando la [guía WSS](integracion-control.md#observador-wss-independiente).
 3. Calibra y confirma que el hardware está desconectado. Pulsa **Habilitar envío** y mantén ambos puños durante el tramo final de los 5 s y, si aparece, durante la confirmación adicional de hasta 2 s. Comprueba que la preparación y el mantenimiento de esos mismos puños no generan un POST. Cambia a AVANZAR, mantenlo al menos 250 ms y vuelve a cerrar el puño derecho para comprobar DETENER. Usa CV como único emisor en el ensayo autorizado. Si se deshabilita el envío, registra el motivo del panel fijo.
 4. En DevTools, identifica el POST a `/plataforma/vehiculos/1/movimientos`. Registra el ID del catálogo, HTTP, código, fecha y evento del observador. Comprueba DETENER mediante ambos puños y mediante el botón.
 5. Prueba palma izquierda abierta localmente. Anota que la modalidad remota reconoce `DEMO_ORIGINAL` sin emitir un POST con 64. Conserva por separado aceptación y evento compatible.
 
-Usa esta ficha para cada intento. Los campos pendientes se completan con observaciones reales.
-
-| Gesto | Comando y código | ID real | POST y aceptación HTTP | Evento WSS independiente | Estado |
-| --- | --- | --- | --- | --- | --- |
-| Según la tabla del README | Según catálogo | Pendiente | Pendiente | Pendiente | Pendiente |
-| Palma izquierda abierta | DEMO_ORIGINAL · 64 | Fuera del flujo remoto | Validación local pendiente | Fuera del flujo remoto | Pendiente |
+Para documentar un intento, registra el gesto, el código, el ID del catálogo, la aceptación HTTP y el evento WSS compatible. En DEMO_ORIGINAL registra únicamente el resultado local. Consulta los tres casos documentados en la [matriz consolidada](#matriz-consolidada-de-resultados-finales).
 
 Para el último pulido, prueba primero en **LOCAL** DERECHA, RETROCEDER y ambas diagonales inferiores. Mantén cada gesto con la muñeca relajada y repite con un giro pequeño. Si alguno se interrumpe, usa **Diagnóstico de gestos → Capturar gesto → Copiar captura**. El ángulo corregido, el sector, la proyección del índice por longitud de palma y el motivo anatómico permiten distinguir un cambio de sector de un rechazo de postura o seguimiento.
 
@@ -191,8 +212,8 @@ La comparación sintética de `b6c31ca`, `5bd63cb` y `19fd234` dio el mismo resu
 ### E · Escritorio, móvil y GitHub Pages
 
 1. En escritorio verifica Tab, foco, Esc, contraste, scroll y permiso de cámara concedido o denegado.
-2. En un móvil real, usa el sitio HTTPS después de su publicación autorizada. Prueba retrato y paisaje, encuadre, video inline, espejo y parada visible. La emulación de viewport es evidencia distinta de una prueba física de teléfono.
-3. En la URL del proyecto prueba carga de recursos relativos, modelo, WASM y cámara. Con autorización posterior, verifica GET de salud, RDS, catálogo, POST y WSS desde GitHub Pages. Guarda navegador, fecha, orientación y condiciones del ensayo.
+2. En un móvil real, usa el sitio HTTPS en modo local. Prueba retrato y paisaje, encuadre, video inline, espejo y parada visible. La emulación de viewport es evidencia distinta de una prueba física de teléfono.
+3. Verifica la carga de recursos relativos, modelo, WASM y cámara en la URL del proyecto. Para reproducir el ensayo remoto autorizado, comprueba GET de salud, RDS, catálogo, POST y WSS desde GitHub Pages con el hardware desconectado. Guarda navegador, fecha, orientación y condiciones del ensayo.
 
 ## Siete categorías de evidencia institucional
 
@@ -204,6 +225,6 @@ La comparación sintética de `b6c31ca`, `5bd63cb` y `19fd234` dio el mismo resu
 | 4. REST y WSS | POST, resultado HTTP y evento independiente de una dirección y DETENER. Recortar Authorization, tickets y credenciales. |
 | 5. Seguridad | Secuencia de pérdida, conflicto, desarme, desconexión y rearme. Mostrar el estado real de STOP. |
 | 6. Servicios | API AWS, WSS, RDS y cámara en pantalla. Adjuntar la tabla de resultados reales con fecha y entorno. |
-| 7. Publicación e integración | Repositorio y sitio cuando estén autorizados y visibles. Incluir el enlace a la guía de integración. |
+| 7. Publicación e integración | Repositorio, sitio publicado en GitHub Pages y enlace a la guía de integración futura. |
 
-Reservar el Word editable y el PDF institucional para cuando se hayan obtenido las evidencias reales. Las capturas de prueba sintética identifican su origen y no sirven como evidencia humana, productiva ni mecánica.
+El PDF institucional reúne las evidencias académicas reales. Los resultados sintéticos de la matriz se identifican como cobertura automatizada. [Documento académico](https://drive.google.com/file/d/1Akl9dIQbCfOU58UkNSDzdThYaFl-vPP9/view?usp=sharing)

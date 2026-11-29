@@ -1,6 +1,6 @@
 # Integración futura con CONTROL 4.3
 
-La aplicación independiente sirve para validar el motor de visión y su salida de intenciones. Una integración futura puede conservar un solo transporte y un solo servicio operativo de CONTROL. Backend y frontend auditados en `4561b8aee97587b4eb77c17bb09692e6f1ca861f` y `bacf2f505e073ca970e1cc9531d9fc6ff265dfb6`. [Auditoría](../auditoria-contratos-5.1.md)
+IoT Vision Control se validó como aplicación independiente. La integración directa en la interfaz y los servicios de CONTROL sigue siendo una propuesta. El diseño previsto conserva un solo transporte y un solo servicio operativo de CONTROL. Backend y frontend auditados en `4561b8aee97587b4eb77c17bb09692e6f1ca861f` y `bacf2f505e073ca970e1cc9531d9fc6ff265dfb6`. [Auditoría](../auditoria-contratos-5.1.md)
 
 ## Interfaces
 
@@ -26,12 +26,14 @@ En CONTROL, `onDirection` y `onRelease` del joystick llegan a `CommandService`. 
 
 ## Observador WSS independiente
 
+Durante el ensayo real con AWS, Postman Desktop se conectó desde otra computadora como observador independiente de la unidad `RC-IOT-001`. Recibió múltiples eventos de desplazamientos, LUCES, VELOCIDAD y DETENER. También se verificó la reconexión con un ticket nuevo de un solo uso. La evidencia individual de aceptación HTTP y evento WSS compatible abarca AVANZAR, AVANZAR_DERECHA y DETENER. [Resultados finales del ensayo](pruebas.md#matriz-consolidada-de-resultados-finales)
+
 Realizar únicamente en el ensayo remoto autorizado. Usar la unidad 1 con una cuenta del comprador titular y hardware físicamente desconectado. CV emite los movimientos. El observador sólo lee eventos.
 
 1. En Postman Desktop, iniciar una sesión de prueba propia mediante `POST /plataforma/sesion`. Usar un espacio de trabajo local y valores temporales, evitando guardar o compartir solicitudes con credenciales. Emplear el bearer para `POST /plataforma/vehiculos/1/ticket`, cuerpo vacío. Solicitarlo justo antes de conectar.
 2. Crear una solicitud **WebSocket**. URL `wss://100-30-4-62.nip.io/plataforma/ws/vehiculos/1`. En **Headers**, ofrecer `Origin: https://yori7v7.github.io` y `Sec-WebSocket-Protocol: iot43, <ticket-exclusivo-del-observador>`. Mantener verificación TLS. El socket de CV obtiene su propio ticket.
-3. Conectar dentro de los 20 segundos. Verificar protocolo negociado `iot43` y primer mensaje `estado_actual` con unidad 1. Mantener la solicitud como observador. Cada reconexión requiere otro ticket. [Encabezados WebSocket en Postman](https://learning.postman.com/latest-v-12/docs/use/send-requests/protocols/websocket/add-details-websocket)
+3. Conectar dentro de los 20 segundos. Verificar protocolo negociado `iot43` y primer mensaje `estado_actual` con unidad 1. Mantener la solicitud como observador. Antes de cada reconexión, solicitar otro ticket de un solo uso para el observador y reemplazar el anterior en `Sec-WebSocket-Protocol`. [Encabezados WebSocket en Postman](https://learning.postman.com/latest-v-12/docs/use/send-requests/protocols/websocket/add-details-websocket)
 4. Desde CV, ejecutar una transición permitida. Identificar el POST, verificar que `id_comando` provino del catálogo y comparar código, vehículo, ID y timestamp entre su respuesta y el evento independiente. Los dos observadores deben ver el mismo `id_evento` de la publicación. Repetir con DETENER y código 0.
 5. En la evidencia, ocultar o recortar **Authorization**, valores de ticket, contraseña, detalles de sesión y datos ajenos. Mostrar sólo los campos necesarios del evento y de la respuesta. Revocar las sesiones al finalizar.
 
-La suite incluye un cliente externo reproducible `ws` que configura `origin` junto con el arreglo de subprotocolos, negocia `iot43` y verifica tickets distintos en dos conexiones simultáneas contra un doble local. Esto comprueba el cliente externo y el formato de negociación. La ejecución de Postman contra AWS está pendiente de la fase autorizada. [Opciones del cliente ws](https://github.com/websockets/ws/blob/8.23.1/doc/ws.md#new-websocketaddress-protocols-options)
+La suite automatizada también incluye un cliente externo reproducible `ws` que configura `origin` junto con el arreglo de subprotocolos, negocia `iot43` y verifica tickets distintos en dos conexiones simultáneas contra un doble local. Esta cobertura es independiente del ensayo real con Postman Desktop. [Opciones del cliente ws](https://github.com/websockets/ws/blob/8.23.1/doc/ws.md#new-websocketaddress-protocols-options)
