@@ -11,6 +11,10 @@ import { ArmingWindow } from './arming-window.js';
 import { safeDispatch } from './api-client.js';
 import { Ui, label } from './ui.js';
 
+const twinHost = document.querySelector('[data-shared-twin]');
+const twin = (name, detail) => twinHost?.dispatchEvent(new CustomEvent('gemelo:' + name, { detail }));
+
+
 const ui = new Ui();
 const diagnostics = new Diagnostics(ui);
 const video = ui.get('video');
@@ -40,6 +44,7 @@ const lab = new LabSession({
   enabled: pageAllowed,
   onChange: refreshUi,
   onFault: reason => {
+    twin('detener');
     cancelArming(reason);
     if (!lab.session) {
       hardwareOff = false;
@@ -90,6 +95,7 @@ const controller = new CommandController({
   adapter,
   onChange: state => { lastControl = state; refreshUi(); },
   onNotice: ({ code, phase, message }) => {
+    if (phase === 'local') twin('simular', { code });
     if (['sending','stopRequested'].includes(phase)) ui.text('requested', label(code));
     if (phase === 'local' || phase === 'unavailable' || phase === 'ignored') {
       ui.text('requested', label(code) + ' · ' + (phase === 'local' ? 'Local' : 'Sin envío'));
@@ -374,6 +380,8 @@ function showCorrelation(observation, end = false) {
 }
 
 function receive(event) {
+  twin('evento', event);
+  if (event.tipo_evento === 'ack_dispositivo' || event.tipo_evento === 'despachado') return;
   const name = event.tipo_evento === 'estado_actual' ? 'Estado inicial' : event.comando;
   const details = event.tipo_evento === 'movimiento'
     ? name + ' · código ' + event.codigo + ' · ID ' + event.id_comando : name;

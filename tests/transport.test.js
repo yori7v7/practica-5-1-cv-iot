@@ -55,7 +55,7 @@ test('POST de orden usa el ID real y valida todos los campos de respuesta; no en
     assert.equal(opts.credentials,'omit');
     assert.equal(opts.headers.Authorization,'Bearer FICTICIO');
     assert.equal(opts.headers['Content-Type'],'application/json');
-    assert.deepEqual(JSON.parse(opts.body),{id_comando:308});
+    assert.deepEqual(JSON.parse(opts.body),{id_comando:308,duracion_ms:5000,modalidad:'gestos'});
     return Response.json(body);
   }});
   assert.deepEqual(await api.sendCommand('FICTICIO',1,catalog().get(8)),body);
