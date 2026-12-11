@@ -108,7 +108,9 @@ const controller = new CommandController({
       ui.text('correlation', '—');
       reading = null;
     }
-    ui.log(label(code) + ' · ' + message, phase !== 'local' || code === 0);
+    const detail = phase === 'unavailable' && code === 64
+      ? 'Para ejecutar DEMO original en el vehículo, usa Abrir control físico.' : message;
+    ui.log(label(code) + ' · ' + detail, phase !== 'local' || code === 0);
   },
 });
 
