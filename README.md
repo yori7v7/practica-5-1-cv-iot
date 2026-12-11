@@ -8,9 +8,17 @@ Tecnológico Nacional de México, Campus Pachuca · Implementación de Solucione
 
 Reconoce dos manos y convierte gestos en intenciones de control. La cámara, la inferencia, el cálculo geométrico y el dibujo de los landmarks se ejecutan en el navegador. La práctica empieza en modo local. El transporte remoto se reserva para un ensayo autorizado desde GitHub Pages, con el hardware desconectado.
 
-## Estado final del proyecto
+## Integración final con CONTROL 5.4
 
-El desarrollo funcional se cerró en la revisión estable `b55417a`. La aplicación está publicada mediante HTTPS en GitHub Pages, alternativa a Vercel autorizada por el docente según confirmó el operador. [Despliegue de la revisión funcional](https://github.com/yori7v7/practica-5-1-cv-iot/actions/runs/46197496630)
+La revisión funcional [`faa762e`](https://github.com/yori7v7/practica-5-1-cv-iot/commit/faa762e) incorpora el visor Three.js compartido de RC-IOT-001. En la aplicación independiente puedes activar la cámara, calibrar la lateralidad y simular las ocho direcciones y los auxiliares. El ensayo remoto de 5.1 registra órdenes autorizadas con despacho seguro; DEMO_ORIGINAL se ejecuta aquí en simulación.
+
+Para operar físicamente, abre **CONTROL → Gestos**, selecciona la unidad 1 como comprador, calibra y arma el control físico con el operador presente. La mano derecha dirige, la izquierda acciona auxiliares y ambos puños solicitan DETENER. MONITOREO puede observar la misma unidad desde otra ventana. El usuario confirmó simulación y operación física en CONTROL `d3af3a1` con backend `aac24df`. [CONTROL universal](https://yori7v7.github.io/control-iot-u4/) · [Guía final de uso](https://github.com/yori7v7/control-iot-u4#usar-el-producto)
+
+En CONTROL, DEMO_ORIGINAL es uno de los trece comandos físicos. Usa un pulso Q6 de 300 ms. El visor compartido representa tres ciclos estimados en 15 s. La pose es estimada y la parada mecánica de DEMO_ORIGINAL ante pérdida del enlace sigue sin confirmarse.
+
+## Evidencia histórica de la práctica 5.1
+
+La revisión independiente anterior `b55417a` documentó el ensayo original. La publicación HTTPS en GitHub Pages fue autorizada por el docente según confirmó el operador. Las cifras de este apartado corresponden a aquella revisión. [Despliegue histórico](https://github.com/yori7v7/practica-5-1-cv-iot/actions/runs/46197496630)
 
 - **Pruebas automatizadas.** 115 de Node y 25 de Playwright. **140 aprobadas**, 0 fallos y 0 omisiones en la versión estable. El cierre documental registra esos resultados previos.
 - **Validación humana en laptop y computadora de escritorio.** El operador comprobó en la aplicación pública la cámara, la calibración, el joystick y el seguimiento de 21 landmarks por mano, 42 en total. Los 13 gestos reconocidos comprenden ocho direcciones con el índice derecho, LUCES, VELOCIDAD, CLAXON y DEMO_ORIGINAL con la mano izquierda, y DETENER con ambos puños.

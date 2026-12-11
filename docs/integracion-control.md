@@ -1,4 +1,10 @@
-# Integración futura con CONTROL 4.3
+# Integración gestual con CONTROL 5.4
+
+La integración está publicada. El visor compartido se incluye en 5.1 y CONTROL universal. El cliente 5.1 conserva simulación y ensayo lógico autorizado. El comprador usa el turno físico y los trece comandos desde **CONTROL → Gestos**, con MONITOREO en observación. [Uso vigente](https://github.com/yori7v7/control-iot-u4#usar-el-producto)
+
+## Antecedente de la interfaz 4.3
+
+Las propuestas y los ensayos que siguen corresponden a la integración inicial de la aplicación independiente.
 
 IoT Vision Control se validó como aplicación independiente. La integración directa en la interfaz y los servicios de CONTROL sigue siendo una propuesta. El diseño previsto conserva un solo transporte y un solo servicio operativo de CONTROL. Backend y frontend auditados en `4561b8aee97587b4eb77c17bb09692e6f1ca861f` y `bacf2f505e073ca970e1cc9531d9fc6ff265dfb6`. [Auditoría](../auditoria-contratos-5.1.md)
 

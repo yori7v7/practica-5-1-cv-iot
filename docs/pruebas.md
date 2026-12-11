@@ -1,5 +1,7 @@
 # Matriz de pruebas y evidencias
 
+> Evidencia de la consola independiente 5.1. La validación física posterior corresponde a la modalidad Gestos de CONTROL universal con `d3af3a1` y `aac24df`. [Alcance final](../README.md#integración-final-con-control-54)
+
 ## Matriz consolidada de resultados finales
 
 El cierre corresponde a la versión funcional `b55417a`. Los resultados humanos y de AWS proceden de los ensayos confirmados por el operador. «Parcial» indica que sólo se observó una parte del caso. Las cifras de Node y Playwright corresponden a la ejecución previa sobre la versión estable. [Informe académico con evidencias reales](https://drive.google.com/file/d/1Akl9dIQbCfOU58UkNSDzdThYaFl-vPP9/view?usp=sharing)
